@@ -1,0 +1,84 @@
+{
+  "name": "ai-readability-vscode",
+  "displayName": "AI-Readability",
+  "description": "Grade your repo's AI-ingest cost — works with Claude Code, Copilot, and Cursor",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiReadability.scan",
+        "title": "AI-Readability: Scan Folder"
+      },
+      {
+        "command": "aiReadability.fix",
+        "title": "AI-Readability: Write .aiignore"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "aiReadability.scan",
+          "when": "explorerResourceIsFolder",
+          "group": "7_modification@99"
+        }
+      ]
+    },
+    "colors": [
+      {
+        "id": "aiReadability.gradeA",
+        "description": "Decoration color for grade A files",
+        "defaults": {
+          "dark": "#22c55e",
+          "light": "#22c55e",
+          "highContrast": "#22c55e"
+        }
+      },
+      {
+        "id": "aiReadability.gradeB",
+        "description": "Decoration color for grade B files",
+        "defaults": {
+          "dark": "#3b82f6",
+          "light": "#3b82f6",
+          "highContrast": "#3b82f6"
+        }
+      },
+      {
+        "id": "aiReadability.gradeC",
+        "description": "Decoration color for grade C files",
+        "defaults": {
+          "dark": "#eab308",
+          "light": "#eab308",
+          "highContrast": "#eab308"
+        }
+      },
+      {
+        "id": "aiReadability.gradeD",
+        "description": "Decoration color for grade D files",
+        "defaults": {
+          "dark": "#f97316",
+          "light": "#f97316",
+          "highContrast": "#f97316"
+        }
+      },
+      {
+        "id": "aiReadability.gradeF",
+        "description": "Decoration color for grade F files",
+        "defaults": {
+          "dark": "#ef4444",
+          "light": "#ef4444",
+          "highContrast": "#ef4444"
+        }
+      }
+    ]
+  },
+  "dependencies": {
+    "ai-readability": "^0.2.2"
+  }
+}
