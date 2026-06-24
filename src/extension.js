@@ -116,9 +116,14 @@ function updateStatusBar(statusBar) {
   if (!repoSummary) {
     statusBar.text = '$(loading~spin) AI-Readability…';
     statusBar.tooltip = 'Scanning workspace…';
+    statusBar.color = undefined;
   } else {
     statusBar.text = '🪙 Grade ' + repoSummary.grade + ' · ' + fmtTokens(repoSummary.total) + ' tok';
-    statusBar.tooltip = 'AI-Readability: click to open report';
+    const flaggedPart = repoSummary.flaggedCount > 0
+      ? ' · ' + repoSummary.flaggedCount + ' file(s) flagged'
+      : '';
+    statusBar.tooltip = 'Score ' + repoSummary.score + '/100' + flaggedPart + ' · click to open report';
+    statusBar.color = new vscode.ThemeColor('aiReadability.grade' + repoSummary.grade);
   }
 }
 
@@ -133,7 +138,7 @@ async function runScan(provider, statusBar, root) {
     for (const f of report.files) {
       fileCache.set(path.resolve(scanRoot, f.file), { grade: f.grade, tokens: f.tokens });
     }
-    repoSummary = { grade: report.grade, total: report.total };
+    repoSummary = { grade: report.grade, total: report.total, score: report.score, flaggedCount: report.flagged.length };
     updateStatusBar(statusBar);
     provider.refresh();
     return report;
@@ -177,9 +182,18 @@ class GradeDecorationProvider {
 
 const WEBVIEW_CSS = `
 *, *::before, *::after { box-sizing: border-box; }
+
+/* ── Brand accent pulled from extension icon ── */
+:root {
+  --ai-accent: #00e5b0;
+  --ai-accent-dim: rgba(0, 229, 176, 0.07);
+  --ai-accent-border: rgba(0, 229, 176, 0.28);
+}
+
 body {
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size);
+  line-height: 1.55;
   background: var(--vscode-editor-background);
   color: var(--vscode-editor-foreground);
   padding: 24px 32px 56px;
@@ -189,9 +203,17 @@ body {
 h1 { font-size: 1.35em; font-weight: 600; margin: 0 0 4px; }
 h2 {
   font-size: 0.78em; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 0.07em; opacity: 0.5; margin: 28px 0 12px;
-  border-bottom: 1px solid var(--vscode-panel-border);
-  padding-bottom: 6px;
+  letter-spacing: 0.07em; margin: 28px 0 12px;
+  border-bottom: 1px solid var(--ai-accent-border);
+  padding-bottom: 6px; color: var(--vscode-editor-foreground); opacity: 0.7;
+}
+h2::before {
+  content: '';
+  display: inline-block;
+  width: 3px; height: 0.8em;
+  background: var(--ai-accent);
+  margin-right: 7px; border-radius: 2px;
+  vertical-align: text-bottom;
 }
 section { margin-bottom: 6px; }
 .subtitle {
@@ -202,19 +224,26 @@ section { margin-bottom: 6px; }
 
 /* ── summary card ── */
 .summary-card {
-  display: flex; align-items: center; gap: 18px;
+  display: flex; align-items: flex-start; gap: 18px;
   padding: 16px 20px;
   background: var(--vscode-sideBar-background);
   border: 1px solid var(--vscode-panel-border);
+  border-top: 2px solid var(--ai-accent);
   border-radius: 6px;
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.18);
 }
 .grade-badge {
   font-size: 2.2em; font-weight: 800; width: 52px; height: 52px;
-  border-radius: 8px; display: flex; align-items: center; justify-content: center;
-  background: var(--vscode-badge-background);
+  border-radius: 10px; display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
+  border: 2px solid transparent;
 }
-.summary-meta .big { font-size: 1.1em; font-weight: 600; margin-bottom: 4px; }
+.grade-badge.grade-A { background: rgba(34,197,94,0.13); border-color: rgba(34,197,94,0.38); box-shadow: 0 0 18px rgba(34,197,94,0.28); }
+.grade-badge.grade-B { background: rgba(59,130,246,0.13); border-color: rgba(59,130,246,0.38); box-shadow: 0 0 18px rgba(59,130,246,0.28); }
+.grade-badge.grade-C { background: rgba(234,179,8,0.13); border-color: rgba(234,179,8,0.38); box-shadow: 0 0 18px rgba(234,179,8,0.28); }
+.grade-badge.grade-D { background: rgba(249,115,22,0.13); border-color: rgba(249,115,22,0.38); box-shadow: 0 0 18px rgba(249,115,22,0.28); }
+.grade-badge.grade-F { background: rgba(239,68,68,0.13); border-color: rgba(239,68,68,0.38); box-shadow: 0 0 18px rgba(239,68,68,0.28); }
+.summary-meta .big { font-size: 1.15em; font-weight: 700; margin-bottom: 4px; letter-spacing: -0.01em; }
 .summary-meta .dim { opacity: .55; font-size: .88em; }
 
 /* ── grade colours (VS Code charts namespace, available since VS Code 1.63) ── */
@@ -225,35 +254,101 @@ section { margin-bottom: 6px; }
 .grade-F { color: var(--vscode-charts-red); }
 .gi { font-weight: 700; }
 
+/* ── Grade chips (pill badges in top-10 table) ── */
+.grade-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 6px;
+  font-size: 0.78em; font-weight: 700;
+}
+.grade-chip.grade-A { background: rgba(34,197,94,0.14); color: var(--vscode-charts-green); border: 1px solid rgba(34,197,94,0.3); }
+.grade-chip.grade-B { background: rgba(59,130,246,0.14); color: var(--vscode-charts-blue); border: 1px solid rgba(59,130,246,0.3); }
+.grade-chip.grade-C { background: rgba(234,179,8,0.14); color: var(--vscode-charts-yellow); border: 1px solid rgba(234,179,8,0.3); }
+.grade-chip.grade-D { background: rgba(249,115,22,0.14); color: var(--vscode-charts-orange); border: 1px solid rgba(249,115,22,0.3); }
+.grade-chip.grade-F { background: rgba(239,68,68,0.14); color: var(--vscode-charts-red); border: 1px solid rgba(239,68,68,0.3); }
+
+/* ── Fit status pills ── */
+.fit-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 9px; border-radius: 20px;
+  font-size: 0.76em; font-weight: 600; white-space: nowrap;
+}
+.fit-chip.fits { background: rgba(0,229,176,0.11); color: var(--ai-accent); border: 1px solid var(--ai-accent-border); }
+.fit-chip.overflow { background: rgba(239,68,68,0.11); color: var(--vscode-charts-red); border: 1px solid rgba(239,68,68,0.25); }
+
+/* ── Usage mini-bar ── */
+.usage-cell { white-space: nowrap; }
+.usage-pct { font-family: var(--vscode-editor-font-family); font-size: 0.86em; }
+.usage-mini { display: inline-block; width: 40px; height: 4px; border-radius: 2px; background: var(--vscode-editorWidget-background); vertical-align: middle; margin-left: 5px; overflow: hidden; }
+.usage-mini-fill { height: 100%; border-radius: 2px; }
+.u-safe   { color: var(--ai-accent); }
+.u-warn   { color: var(--vscode-charts-yellow); }
+.u-danger { color: var(--vscode-charts-orange); }
+.u-over   { color: var(--vscode-charts-red); }
+.usage-mini-fill.u-safe   { background: var(--ai-accent); }
+.usage-mini-fill.u-warn   { background: var(--vscode-charts-yellow); }
+.usage-mini-fill.u-danger { background: var(--vscode-charts-orange); }
+.usage-mini-fill.u-over   { background: var(--vscode-charts-red); }
+
+/* ── Score progress bar in summary card ── */
+.score-track {
+  width: 180px; height: 5px; border-radius: 3px; margin-top: 8px;
+  background: var(--vscode-editorWidget-background); overflow: hidden;
+}
+.score-fill {
+  height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, var(--ai-accent), rgba(0,229,176,0.5));
+}
+
+/* ── Stat strip in summary card ── */
+.stat-strip {
+  display: flex; gap: 22px; margin-top: 12px;
+  padding-top: 10px; border-top: 1px solid var(--ai-accent-border);
+}
+.stat-block .stat-val { font-size: 1.18em; font-weight: 700; letter-spacing: -0.01em; }
+.stat-block .stat-lbl { font-size: 0.68em; text-transform: uppercase; letter-spacing: 0.07em; opacity: 0.5; margin-top: 2px; }
+
+/* ── Pattern chips ── */
+.pat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 16px; }
+.pat-chip {
+  display: inline-flex; align-items: center;
+  padding: 3px 10px; border-radius: 4px;
+  font-family: var(--vscode-editor-font-family); font-size: 0.82em;
+  background: var(--ai-accent-dim); border: 1px solid var(--ai-accent-border);
+  color: var(--ai-accent);
+}
+
 /* ── tables ── */
 table { border-collapse: collapse; width: 100%; }
 th {
-  text-align: left; padding: 5px 10px;
-  font-size: .78em; text-transform: uppercase; letter-spacing: .05em;
-  opacity: .5; border-bottom: 1px solid var(--vscode-panel-border);
+  text-align: left; padding: 6px 10px;
+  font-size: .75em; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--ai-accent); opacity: 0.75;
+  border-bottom: 1px solid var(--ai-accent-border);
 }
 td {
-  padding: 5px 10px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--vscode-list-hoverBackground);
+  transition: background 0.12s;
+  vertical-align: middle;
 }
-td.grade { font-weight: 700; text-align: center; }
+tbody tr:hover td { background: var(--ai-accent-dim); }
 .file-path {
   opacity: .8; max-width: 440px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 /* ── token bar chart ── */
-.bar-cell { width: 90px; }
+.bar-cell { width: 110px; }
 .bar-bg {
-  height: 5px;
+  height: 8px;
   background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 3px; overflow: hidden;
+  border-radius: 4px; overflow: hidden;
 }
 .bar-fill {
   height: 100%;
-  background: var(--vscode-progressBar-background);
+  background: linear-gradient(90deg, var(--ai-accent), rgba(0, 229, 176, 0.45));
   border-radius: 3px;
+  transition: width 0.4s ease;
 }
 
 /* ── context fit table ── */
@@ -263,14 +358,14 @@ td.grade { font-weight: 700; text-align: center; }
   border-bottom: none; opacity: .55;
   text-transform: uppercase; letter-spacing: .04em;
 }
-.fits     { color: var(--vscode-charts-green); font-weight: 600; }
-.overflow { color: var(--vscode-charts-red);   font-weight: 600; }
+.fits     { color: var(--ai-accent); font-weight: 600; }
+.overflow { color: var(--vscode-charts-red); font-weight: 600; }
 
 /* ── exclusion recommendation ── */
 .excl-box {
   padding: 11px 16px; line-height: 1.65; margin-bottom: 12px;
-  background: var(--vscode-inputValidation-infoBackground);
-  border-left: 3px solid var(--vscode-inputValidation-infoBorder);
+  background: var(--ai-accent-dim);
+  border-left: 3px solid var(--ai-accent);
   border-radius: 0 4px 4px 0;
 }
 .pat-hint { opacity: .55; font-size: .85em; margin: 10px 0 6px; }
@@ -288,13 +383,14 @@ code {
 }
 .clean {
   padding: 11px 16px;
-  background: var(--vscode-diffEditor-insertedLineBackground);
-  border-left: 3px solid var(--vscode-charts-green);
+  background: var(--ai-accent-dim);
+  border-left: 3px solid var(--ai-accent);
   border-radius: 0 4px 4px 0;
 }
-.footnote { opacity: .35; font-size: .78em; margin-top: 10px; }
+.footnote { opacity: .5; font-size: .78em; margin-top: 10px; }
 
-/* ── Fix button ── */
+/* ── Buttons row ── */
+.btn-row { display: flex; gap: 8px; align-items: center; }
 .fix-btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px; border: none; border-radius: 3px; cursor: pointer;
@@ -305,6 +401,19 @@ code {
 }
 .fix-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .fix-btn:disabled { opacity: .6; cursor: default; }
+.copy-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 14px; border: none; border-radius: 3px; cursor: pointer;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font-size: var(--vscode-font-size);
+  font-family: var(--vscode-font-family);
+}
+.copy-btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+
+/* ── Clickable file links in top-10 table ── */
+.file-link { cursor: pointer; }
+.file-link:hover { text-decoration: underline; color: var(--vscode-textLink-foreground); }
 `;
 
 // ── webview HTML builder ───────────────────────────────────────────────────────
@@ -322,10 +431,15 @@ function buildWebviewHtml(report) {
   const summaryHtml =
     '<section id="summary">' +
     '<div class="summary-card">' +
-    '<div class="grade-badge grade-' + grade + '">' + grade + '</div>' +
-    '<div class="summary-meta">' +
-    '<div class="big">Score ' + score + '/100 — Grade ' + grade + '</div>' +
-    '<div class="dim">' + fmtNum(total) + ' tokens &bull; ' + fileCount + ' files scanned</div>' +
+    '<div class="grade-badge grade-' + grade + ' gi">' + grade + '</div>' +
+    '<div class="summary-meta" style="flex:1">' +
+    '<div class="big">Grade <span class="grade-' + grade + '">' + grade + '</span> &mdash; Score ' + score + '/100</div>' +
+    '<div class="score-track"><div class="score-fill" style="width:' + score + '%"></div></div>' +
+    '<div class="stat-strip">' +
+    '<div class="stat-block"><div class="stat-val">' + fmtNum(total) + '</div><div class="stat-lbl">Tokens</div></div>' +
+    '<div class="stat-block"><div class="stat-val">' + fileCount + '</div><div class="stat-lbl">Files</div></div>' +
+    '<div class="stat-block"><div class="stat-val">' + flagged.length + '</div><div class="stat-lbl">Flagged</div></div>' +
+    '</div>' +
     '</div></div>' +
     '</section>';
 
@@ -335,13 +449,17 @@ function buildWebviewHtml(report) {
     if (m.providerHeader) {
       out += '<tr class="prov-row"><td colspan="5">' + escHtml(m.providerHeader) + '</td></tr>';
     }
+    const uCls = m.usagePct >= 100 ? 'u-over' : m.usagePct >= 80 ? 'u-danger' : m.usagePct >= 50 ? 'u-warn' : 'u-safe';
+    const uPct = m.usagePct < 1 ? '&lt;1' : String(m.usagePct);
+    const uFill = Math.min(m.usagePct, 100);
     out +=
       '<tr>' +
       '<td>' + escHtml(m.name) + '</td>' +
-      '<td class="mono">' + fmtCtx(m.ctx) + ' tok</td>' +
-      '<td class="mono">' + m.usagePct + '%</td>' +
-      '<td class="mono">$' + m.costUsd.toFixed(4) + '/run</td>' +
-      '<td class="mono ' + (m.fits ? 'fits' : 'overflow') + '">' + (m.fits ? '✓ fits' : '✗ over') + '</td>' +
+      '<td class="mono">' + fmtCtx(m.ctx) + '</td>' +
+      '<td class="usage-cell"><span class="usage-pct ' + uCls + '">' + uPct + '%</span>' +
+        '<span class="usage-mini"><span class="usage-mini-fill ' + uCls + '" style="width:' + uFill + '%"></span></span></td>' +
+      '<td class="mono">$' + m.costUsd.toFixed(4) + '</td>' +
+      '<td><span class="fit-chip ' + (m.fits ? 'fits' : 'overflow') + '">' + (m.fits ? '✓ Fits' : '✗ Overflow') + '</span></td>' +
       '</tr>';
     return out;
   }).join('');
@@ -350,7 +468,7 @@ function buildWebviewHtml(report) {
     '<section id="context-fit">' +
     '<h2>Context Fit per Model</h2>' +
     '<table><thead><tr>' +
-    '<th>Model</th><th>Context</th><th>Usage</th><th>$/run</th><th>Fits?</th>' +
+    '<th>Model</th><th>Context window</th><th>Usage</th><th>Cost / run</th><th>Fits?</th>' +
     '</tr></thead><tbody>' + fitRows + '</tbody></table>' +
     '<p class="footnote">* Input tokens only &middot; prices illustrative — verify at provider docs.</p>' +
     '</section>';
@@ -361,19 +479,19 @@ function buildWebviewHtml(report) {
     const share = total ? (f.tokens / total * 100) : 0;
     const barW = Math.round(f.tokens / maxTokens * 100);
     return '<tr>' +
-      '<td class="grade grade-' + f.grade + '">' + f.grade + '</td>' +
-      '<td class="mono">' + fmtNum(f.tokens) + '</td>' +
-      '<td class="mono">' + share.toFixed(1) + '%</td>' +
+      '<td style="text-align:center;vertical-align:middle;padding-right:6px"><span class="grade-chip grade-' + f.grade + '">' + f.grade + '</span></td>' +
+      '<td class="mono" style="text-align:right;padding-right:14px">' + fmtNum(f.tokens) + '</td>' +
+      '<td class="mono" style="opacity:0.5;min-width:44px">' + share.toFixed(1) + '%</td>' +
       '<td class="bar-cell"><div class="bar-bg"><div class="bar-fill" style="width:' + barW + '%"></div></div></td>' +
-      '<td class="file-path" title="' + escHtml(f.file) + '">' + escHtml(f.file) + '</td>' +
+      '<td class="file-path"><span class="file-link" data-path="' + escHtml(f.file) + '" title="' + escHtml(f.file) + '">' + escHtml(f.file) + '</span></td>' +
       '</tr>';
   }).join('');
 
   const topFilesHtml =
     '<section id="top-files">' +
-    '<h2>Top 10 Worst Offenders</h2>' +
+    '<h2>Token Breakdown — Top 10</h2>' +
     '<table><thead><tr>' +
-    '<th>Grade</th><th>Tokens</th><th>Share</th><th></th><th>File</th>' +
+    '<th style="width:40px">Grade</th><th style="text-align:right;padding-right:14px">Tokens</th><th>Share</th><th></th><th>File</th>' +
     '</tr></thead><tbody>' + topRows + '</tbody></table>' +
     '</section>';
 
@@ -383,14 +501,17 @@ function buildWebviewHtml(report) {
     exclusionHtml =
       '<section id="exclusions">' +
       '<h2>Exclusion Recommendation</h2>' +
-      '<p class="excl-box">' +
+      '<div class="excl-box">' +
       'Exclude <strong>' + flagged.length + '</strong> file(s) &rarr; ' +
       'Grade <span class="gi grade-' + keptGrade + '">' + keptGrade + '</span>' +
       ' &middot; Save <strong>' + fmtNum(savedTokens) + '</strong> tokens (' + savedPct + '%)' +
-      '</p>' +
+      '</div>' +
       '<p class="pat-hint">Patterns to add to <code>.aiignore</code>:</p>' +
-      '<pre class="patterns">' + patterns.map(escHtml).join('\n') + '</pre>' +
+      '<div class="pat-chips">' + patterns.map(p => '<span class="pat-chip">' + escHtml(p) + '</span>').join('') + '</div>' +
+      '<div class="btn-row">' +
+      '<button class="copy-btn" id="copy-btn">Copy patterns</button>' +
       '<button class="fix-btn" id="fix-btn">Write .aiignore</button>' +
+      '</div>' +
       '</section>';
   } else {
     exclusionHtml =
@@ -402,14 +523,32 @@ function buildWebviewHtml(report) {
   // ── inline script (nonce-gated): acquireVsCodeApi + Fix button wiring ─────
   const script =
     'var vscApi=acquireVsCodeApi();' +
+    // fix button
     'var btn=document.getElementById("fix-btn");' +
     'if(btn){' +
     '  btn.addEventListener("click",function(){' +
-    '    btn.disabled=true;' +
-    '    btn.textContent="Writing…";' +
+    '    btn.disabled=true;btn.textContent="Writing…";' +
     '    vscApi.postMessage({command:"fix"});' +
     '  });' +
     '}' +
+    // copy button
+    'var copyBtn=document.getElementById("copy-btn");' +
+    'var patList=' + JSON.stringify(patterns) + ';' +
+    'if(copyBtn){' +
+    '  copyBtn.addEventListener("click",function(){' +
+    '    navigator.clipboard.writeText(patList.join("\\n")).then(function(){' +
+    '      copyBtn.textContent="✓ Copied!";' +
+    '      setTimeout(function(){copyBtn.textContent="Copy patterns";},2000);' +
+    '    });' +
+    '  });' +
+    '}' +
+    // clickable file links
+    'document.querySelectorAll(".file-link").forEach(function(el){' +
+    '  el.addEventListener("click",function(){' +
+    '    vscApi.postMessage({command:"openFile",path:el.getAttribute("data-path")});' +
+    '  });' +
+    '});' +
+    // fixDone response
     'window.addEventListener("message",function(e){' +
     '  var m=e.data;' +
     '  if(m.command==="fixDone"&&btn){' +
@@ -482,7 +621,7 @@ function activate(context) {
     for (const f of report.files) {
       fileCache.set(path.resolve(root, f.file), { grade: f.grade, tokens: f.tokens });
     }
-    repoSummary = { grade: report.grade, total: report.total };
+    repoSummary = { grade: report.grade, total: report.total, score: report.score, flaggedCount: report.flagged.length };
     updateStatusBar(statusBar);
     provider.refresh();
 
@@ -502,22 +641,29 @@ function activate(context) {
 
       // Handle Fix button messages from the webview
       _reportPanel.webview.onDidReceiveMessage(async (msg) => {
-        if (msg.command !== 'fix') return;
-        const fixRoot = _currentRoot || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        if (!fixRoot) return;
+        const msgRoot = _currentRoot || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!msgRoot) return;
 
-        const added = await doFix(fixRoot);
-
-        if (added > 0) {
-          vscode.window.showInformationMessage(
-            'AI-Readability: Written .aiignore — ' + added + ' pattern(s) added.'
+        if (msg.command === 'openFile') {
+          const fullPath = path.resolve(msgRoot, msg.path);
+          vscode.workspace.openTextDocument(fullPath).then(
+            doc => vscode.window.showTextDocument(doc, { preview: false }),
+            () => {}
           );
-          // Re-scan with the new .aiignore applied and replace the entire webview HTML
-          await showReport(fixRoot);
-        } else {
-          // Nothing new written — update the button to "Already up to date"
-          if (_reportPanel) {
-            _reportPanel.webview.postMessage({ command: 'fixDone', added: 0 });
+          return;
+        }
+
+        if (msg.command === 'fix') {
+          const added = await doFix(msgRoot);
+          if (added > 0) {
+            vscode.window.showInformationMessage(
+              'AI-Readability: Written .aiignore — ' + added + ' pattern(s) added.'
+            );
+            await showReport(msgRoot);
+          } else {
+            if (_reportPanel) {
+              _reportPanel.webview.postMessage({ command: 'fixDone', added: 0 });
+            }
           }
         }
       }, null, context.subscriptions);

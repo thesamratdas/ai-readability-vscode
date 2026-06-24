@@ -3,8 +3,39 @@
   "displayName": "AI-Readability",
   "description": "Grade your repo's AI-ingest cost — works with Claude Code, Copilot, and Cursor",
   "version": "0.1.0",
+  "publisher": "thesamratdas",
+  "icon": "icon.png",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thesamratdas/ai-readability-vscode.git"
+  },
+  "homepage": "https://github.com/thesamratdas/ai-readability-vscode#readme",
+  "bugs": {
+    "url": "https://github.com/thesamratdas/ai-readability-vscode/issues"
+  },
   "engines": {
     "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "ai",
+    "llm",
+    "tokens",
+    "context",
+    "cost",
+    "claude",
+    "copilot",
+    "cursor",
+    "readability",
+    "aiignore"
+  ],
+  "galleryBanner": {
+    "color": "#1e1e2e",
+    "theme": "dark"
   },
   "main": "./src/extension.js",
   "activationEvents": [
