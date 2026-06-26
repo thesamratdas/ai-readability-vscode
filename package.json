@@ -50,6 +50,10 @@
       {
         "command": "aiReadability.fix",
         "title": "AI-Readability: Write .aiignore"
+      },
+      {
+        "command": "aiReadability.sessionReport",
+        "title": "AI-Readability: Session Intelligence"
       }
     ],
     "menus": {

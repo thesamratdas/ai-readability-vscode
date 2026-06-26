@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { parseClaudeCodeSessions, shortModelName } = require('./sessionParser');
 
 // ── grade ThemeColors (IDs registered in package.json contributes.colors) ──────
 
@@ -25,6 +26,7 @@ let repoSummary = null;
 
 let scanTimer = null;
 let _reportPanel = null;
+let _sessionPanel = null;
 let _currentRoot = null; // root used for the currently displayed report
 
 // ai-readability is ESM-only; dynamic import() bridges CJS → ESM.
@@ -37,11 +39,13 @@ async function getLib() {
 // ── small utilities ────────────────────────────────────────────────────────────
 
 function fmtTokens(n) {
-  return n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n);
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
+  if (n >= 1_000)     return (n / 1_000).toFixed(1) + 'K';
+  return String(n);
 }
 
 function fmtNum(n) {
-  return n.toLocaleString();
+  return n.toLocaleString('en-US');
 }
 
 function fmtCtx(n) {
@@ -414,7 +418,168 @@ code {
 /* ── Clickable file links in top-10 table ── */
 .file-link { cursor: pointer; }
 .file-link:hover { text-decoration: underline; color: var(--vscode-textLink-foreground); }
+
+/* ── Session Intelligence panel ── */
+.model-chip {
+  display: inline-flex; align-items: center;
+  padding: 2px 9px; border-radius: 20px; white-space: nowrap;
+  font-size: 0.75em; font-weight: 600;
+  background: var(--ai-accent-dim); border: 1px solid var(--ai-accent-border);
+  color: var(--ai-accent);
+}
+.token-bar-wrap {
+  display: flex; height: 18px; border-radius: 4px; overflow: hidden;
+  margin: 10px 0 8px;
+}
+.token-seg {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.68em; font-weight: 700;
+  color: var(--vscode-editor-background);
+  overflow: hidden; white-space: nowrap; transition: width 0.4s ease;
+  min-width: 0;
+}
+.token-seg.cr  { background: var(--ai-accent); }
+.token-seg.cc  { background: rgba(0,229,176,0.55); color: var(--vscode-editor-foreground); }
+.token-seg.inp { background: var(--vscode-charts-blue); }
+.token-seg.out { background: var(--vscode-charts-orange); }
+.token-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.78em; opacity: 0.65; margin-bottom: 6px; }
+.tok-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.tok-dot.cr  { background: var(--ai-accent); }
+.tok-dot.cc  { background: rgba(0,229,176,0.55); }
+.tok-dot.inp { background: var(--vscode-charts-blue); }
+.tok-dot.out { background: var(--vscode-charts-orange); }
+.insight-box {
+  padding: 10px 16px; line-height: 1.6; margin: 14px 0;
+  background: var(--vscode-sideBar-background);
+  border-left: 3px solid var(--ai-accent-border);
+  border-radius: 0 4px 4px 0; font-size: 0.9em;
+}
+.no-sessions {
+  padding: 24px 20px; text-align: center;
+  opacity: 0.5; font-size: 0.92em;
+}
 `;
+
+// ── helpers ────────────────────────────────────────────────────────────────────
+
+function fmtDate(ts) {
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function fmtCost(usd) {
+  if (usd < 0.001) return '<$0.001';
+  if (usd < 0.01)  return '$' + usd.toFixed(4);
+  return '$' + usd.toFixed(3);
+}
+
+// ── Session Intelligence HTML builder ─────────────────────────────────────────
+
+function buildSessionHtml(sessions, totals, wsName) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+
+  const totalTok = totals
+    ? totals.inputTokens + totals.cacheReadTokens + totals.cacheCreateTokens + totals.outputTokens
+    : 0;
+
+  // ── summary card ──────────────────────────────────────────────────────────
+  const summaryHtml = totals
+    ? '<div class="summary-card">' +
+      '<div class="summary-meta" style="flex:1">' +
+      '<div class="big">Claude Code &mdash; last 14 days</div>' +
+      '<div class="score-track" style="margin-top:8px"><div class="score-fill" style="width:' +
+        Math.min(totals.costUsd / 5 * 100, 100).toFixed(1) + '%"></div></div>' +
+      '<div class="stat-strip">' +
+      '<div class="stat-block"><div class="stat-val">' + fmtCost(totals.costUsd) + '</div><div class="stat-lbl">Total cost</div></div>' +
+      '<div class="stat-block"><div class="stat-val">' + totals.sessions + '</div><div class="stat-lbl">Sessions</div></div>' +
+      '<div class="stat-block"><div class="stat-val">' + totals.turns + '</div><div class="stat-lbl">Turns</div></div>' +
+      '<div class="stat-block"><div class="stat-val">' + fmtTokens(totalTok) + '</div><div class="stat-lbl">Tokens</div></div>' +
+      '</div></div></div>'
+    : '<p class="no-sessions">No Claude Code sessions found in the last 14 days.</p>';
+
+  // ── token composition bar ─────────────────────────────────────────────────
+  let compositionHtml = '';
+  if (totals && totalTok > 0) {
+    const crPct  = Math.round(totals.cacheReadTokens   / totalTok * 100);
+    const ccPct  = Math.round(totals.cacheCreateTokens / totalTok * 100);
+    const inPct  = Math.round(totals.inputTokens       / totalTok * 100);
+    const outPct = Math.max(0, 100 - crPct - ccPct - inPct);
+    compositionHtml =
+      '<section>' +
+      '<h2>Token Composition</h2>' +
+      '<div class="token-bar-wrap">' +
+      (crPct  ? '<div class="token-seg cr"  style="width:' + crPct  + '%" title="Cache read: '   + fmtNum(totals.cacheReadTokens)   + ' tok">' + (crPct  > 6 ? crPct  + '%' : '') + '</div>' : '') +
+      (ccPct  ? '<div class="token-seg cc"  style="width:' + ccPct  + '%" title="Cache create: ' + fmtNum(totals.cacheCreateTokens) + ' tok">' + (ccPct  > 6 ? ccPct  + '%' : '') + '</div>' : '') +
+      (inPct  ? '<div class="token-seg inp" style="width:' + inPct  + '%" title="Input: '        + fmtNum(totals.inputTokens)       + ' tok">' + (inPct  > 6 ? inPct  + '%' : '') + '</div>' : '') +
+      (outPct ? '<div class="token-seg out" style="width:' + outPct + '%" title="Output: '       + fmtNum(totals.outputTokens)      + ' tok">' + (outPct > 6 ? outPct + '%' : '') + '</div>' : '') +
+      '</div>' +
+      '<div class="token-legend">' +
+      '<span><span class="tok-dot cr"></span>Cache read — ' + fmtNum(totals.cacheReadTokens)   + ' tok (' + crPct  + '%)</span>' +
+      '<span><span class="tok-dot cc"></span>Cache create — ' + fmtNum(totals.cacheCreateTokens) + ' tok (' + ccPct  + '%)</span>' +
+      '<span><span class="tok-dot inp"></span>Input — '        + fmtNum(totals.inputTokens)       + ' tok (' + inPct  + '%)</span>' +
+      '<span><span class="tok-dot out"></span>Output — '       + fmtNum(totals.outputTokens)      + ' tok (' + outPct + '%)</span>' +
+      '</div>' +
+      '</section>';
+  }
+
+  // ── repo scan insight ──────────────────────────────────────────────────────
+  const insightHtml = repoSummary
+    ? '<div class="insight-box">&#x1F4A1; Current workspace is graded <strong>' +
+      repoSummary.grade + '</strong> (' + fmtTokens(repoSummary.total) + ' tokens).' +
+      (repoSummary.flaggedCount > 0
+        ? ' <strong>' + repoSummary.flaggedCount + ' file(s)</strong> flagged — run <em>Scan Folder</em> and click <em>Write .aiignore</em> to trim your per-session token cost.'
+        : ' Repo is clean — good for AI context.') +
+      '</div>'
+    : '<div class="insight-box">&#x1F4A1; Run <em>AI-Readability: Scan Folder</em> to cross-reference session cost with your repo\'s token breakdown.</div>';
+
+  // ── sessions table ─────────────────────────────────────────────────────────
+  let tableHtml = '';
+  if (sessions.length) {
+    const rows = sessions.map(s => {
+      const tok = s.inputTokens + s.cacheReadTokens + s.cacheCreateTokens + s.outputTokens;
+      const highlight = s.isCurrentWs ? ' style="background:var(--ai-accent-dim)"' : '';
+      return '<tr' + highlight + '>' +
+        '<td>' + fmtDate(s.lastTs) + '</td>' +
+        '<td class="file-path" title="' + escHtml(s.cwd) + '">' + escHtml(s.project) + '</td>' +
+        '<td><span class="model-chip">' + escHtml(shortModelName(s.model)) + '</span></td>' +
+        '<td class="mono" style="text-align:right">' + s.turns + '</td>' +
+        '<td class="mono" style="text-align:right">' + fmtNum(tok) + '</td>' +
+        '<td class="mono" style="text-align:right">' + fmtCost(s.costUsd) + '</td>' +
+        '</tr>';
+    }).join('');
+    tableHtml =
+      '<section>' +
+      '<h2>Sessions</h2>' +
+      '<table><thead><tr>' +
+      '<th>Date</th><th>Project</th><th>Model</th>' +
+      '<th style="text-align:right">Turns</th>' +
+      '<th style="text-align:right">Tokens</th>' +
+      '<th style="text-align:right">Est. cost</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<p class="footnote">* Cost estimated from Anthropic token pricing. Cache read 0.1× input rate · Cache create 1.25× · Output 5×. Highlighted rows = current workspace.</p>' +
+      '</section>';
+  } else {
+    tableHtml = '<p class="no-sessions">No sessions found in the last 14 days.</p>';
+  }
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI-Readability — Session Intelligence</title>
+<style>${WEBVIEW_CSS}</style>
+</head>
+<body>
+<h1>Session Intelligence</h1>
+<p class="subtitle">${escHtml(wsName || 'All projects')} &mdash; Claude Code history</p>
+${summaryHtml}
+${insightHtml}
+${compositionHtml}
+${tableHtml}
+</body>
+</html>`;
+}
 
 // ── webview HTML builder ───────────────────────────────────────────────────────
 
@@ -683,6 +848,28 @@ function activate(context) {
     await showReport(root);
   });
 
+  // ── session report ─────────────────────────────────────────────────────────
+  function showSessionReport() {
+    const wsPath  = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const wsName  = wsPath ? path.basename(wsPath) : undefined;
+    const { sessions, totals } = parseClaudeCodeSessions(wsPath);
+    const html = buildSessionHtml(sessions, totals, wsName);
+
+    if (_sessionPanel) {
+      _sessionPanel.reveal(vscode.ViewColumn.One);
+      _sessionPanel.webview.html = html;
+    } else {
+      _sessionPanel = vscode.window.createWebviewPanel(
+        'aiReadabilitySession',
+        'AI-Readability: Sessions',
+        vscode.ViewColumn.One,
+        { enableScripts: false, retainContextWhenHidden: true },
+      );
+      _sessionPanel.webview.html = html;
+      _sessionPanel.onDidDispose(() => { _sessionPanel = null; }, null, context.subscriptions);
+    }
+  }
+
   const fixCmd = vscode.commands.registerCommand('aiReadability.fix', async () => {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) {
@@ -702,6 +889,10 @@ function activate(context) {
     }
   });
 
+  const sessionCmd = vscode.commands.registerCommand('aiReadability.sessionReport', () => {
+    showSessionReport();
+  });
+
   // ── listeners ──────────────────────────────────────────────────────────────
 
   const editorChange = vscode.window.onDidChangeActiveTextEditor(() => updateStatusBar(statusBar));
@@ -709,7 +900,7 @@ function activate(context) {
 
   context.subscriptions.push(
     statusBar, provider,
-    scanCmd, fixCmd,
+    scanCmd, fixCmd, sessionCmd,
     vscode.window.registerFileDecorationProvider(provider),
     editorChange, fileSave,
   );
