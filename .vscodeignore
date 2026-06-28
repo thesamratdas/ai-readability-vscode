@@ -1,0 +1,14 @@
+.github/**
+.vscode/**
+.gitignore
+.vscodeignore
+*.vsix
+**/.DS_Store
+node_modules/.bin/**
+node_modules/**/*.md
+node_modules/**/*.map
+node_modules/**/test/**
+node_modules/**/tests/**
+node_modules/**/.github/**
+node_modules/**/example/**
+node_modules/**/examples/**

@@ -28,7 +28,7 @@ Every file in the Explorer gets a colored grade badge:
 Run **AI-Readability: Scan Folder** from the Command Palette or right-click any folder in the Explorer. The report shows:
 
 - **Grade headline** — overall repo score and token count
-- **Context fit per model** — usage % and cost per run across 14 models (Claude, GPT-4, Gemini)
+- **Context fit per model** — usage % and cost per run across 14 models (Claude, GPT-4, Gemini). Claude & Gemini figures are cross-tokenizer estimates; OpenAI figures are exact
 - **Top 10 worst offenders** — token bar chart with grade and share per file
 - **Exclusion recommendation** — exactly which files to cut, the grade improvement, and token savings
 - **Write .aiignore button** — applies the fix in one click and refreshes the report immediately
@@ -50,6 +50,57 @@ Run **AI-Readability: Scan Folder** from the Command Palette or right-click any 
 |---|---|
 | `AI-Readability: Scan Folder` | Open the full report for the current workspace (or right-click any folder in the Explorer) |
 | `AI-Readability: Write .aiignore` | Write exclusion patterns directly to `.aiignore` without opening the report |
+| `AI-Readability: Session Intelligence` | Show your recent AI coding session cost & token history across tools, cross-referenced with this repo's grade |
+| `AI-Readability: Generate Context Summaries` | Distill the most-imported files into compact API skeletons to slash context cost (or right-click any folder) |
+
+---
+
+## Context Summaries
+
+The files your AI re-reads most are the ones imported across your codebase. **Generate Context Summaries** ranks them (import-graph fan-in × size) and produces a compact **API skeleton** for each — doc comments, exports, signatures, and type/interface contracts, with implementation bodies elided.
+
+- Preview each skeleton inline (click to expand), see the token savings per file, then click **Generate** to write `.ai/summaries/<path>.md` + a `CONTEXT_MAP.md` index.
+- Point your AI tool at `.ai/summaries/` for cheap context; it opens the full file only when it needs detail.
+- Extraction is **offline** (no API keys), highest-fidelity for JS/TS. Each summary embeds a `source-hash` so you can spot staleness and regenerate.
+- **Stays fresh automatically** — once a file has a summary, saving that file regenerates its summary in the background (only files you've already distilled are touched; nothing new is written on save).
+
+Settings: `aiReadability.distillMinFanIn` (default 2), `aiReadability.distillTop` (default 30), `aiReadability.autoRefreshSummaries` (default on).
+
+---
+
+## Session Intelligence (multi-tool)
+
+Run **AI-Readability: Session Intelligence** to see what your local AI coding tools have cost you over the last 14 days — across tools, in one view:
+
+| Tool | Source | Cost data |
+|---|---|---|
+| **Claude Code** | `~/.claude/projects/*.jsonl` | ✅ Full per-turn token usage |
+| **Codex CLI** | `~/.codex/sessions/**/rollout-*.jsonl` | ✅ Cumulative token counts (input/cached/output/reasoning) |
+| **Gemini CLI** | `~/.gemini/tmp/<project>/chats/*.jsonl` | ⚠️ Sessions & turns only — Gemini persists token usage only if OpenTelemetry file logging is enabled |
+| Copilot · Cursor · Kiro · Windsurf | — | ❌ Subscription-based; no local per-token log to read |
+
+The dashboard includes:
+
+- **Filters** — switch the range (7 / 14 / 30 / 90 days) and filter by tool, instantly (the widest range is parsed once and filtered in memory).
+- **KPI insights** — projected monthly spend, change vs. the previous period, average cost per session, and estimated **Claude cache savings**.
+- **Charts** — daily spend/token bars, cost-by-model breakdown, and top projects by cost.
+- **Token composition** bar (cache read / cache create / input / output).
+- **Sessions table** — sticky header, searchable by project, current workspace highlighted, compact token counts (full numbers on hover).
+- **Export** — copy all sessions as CSV or JSON.
+- **One-click navigation** — jump between the **Scan Report** and **Session Costs** views; the status-bar tooltip points here too.
+
+Adding a new tool is a single adapter file in [`src/sessions/`](src/sessions/) exporting `{ id, name, detect(), parse() }` — the registry, filters, charts, and table pick it up automatically.
+
+---
+
+## Settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `aiReadability.respectGitignore` | `false` | Exclude files matched by the workspace `.gitignore` — models what a `.gitignore`-aware AI tool would actually ingest |
+| `aiReadability.maxFileBytes` | `2000000` | Skip files larger than this many bytes (prevents editor freezes on large data files) |
+| `aiReadability.autoScanOnSave` | `true` | Re-score a file automatically when it's saved (incremental — no full repo walk) |
+| `aiReadability.showDecorations` | `true` | Show colored grade badges on files in the Explorer |
 
 ---
 

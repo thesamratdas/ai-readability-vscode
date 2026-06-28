@@ -41,7 +41,54 @@
   "activationEvents": [
     "onStartupFinished"
   ],
+  "scripts": {
+    "package": "vsce package",
+    "publish": "vsce publish"
+  },
   "contributes": {
+    "configuration": {
+      "title": "AI-Readability",
+      "properties": {
+        "aiReadability.respectGitignore": {
+          "type": "boolean",
+          "default": false,
+          "description": "Exclude files matched by the workspace .gitignore. Models what an AI tool that honors .gitignore would actually ingest."
+        },
+        "aiReadability.maxFileBytes": {
+          "type": "number",
+          "default": 2000000,
+          "minimum": 1000,
+          "description": "Skip files larger than this many bytes when scanning. Prevents editor freezes on large data files."
+        },
+        "aiReadability.autoScanOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-score a file automatically when it is saved."
+        },
+        "aiReadability.showDecorations": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show colored grade badges on files in the Explorer."
+        },
+        "aiReadability.distillMinFanIn": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "description": "Context Summaries: only summarize files imported by at least this many other files."
+        },
+        "aiReadability.distillTop": {
+          "type": "number",
+          "default": 30,
+          "minimum": 1,
+          "description": "Context Summaries: maximum number of files to summarize."
+        },
+        "aiReadability.autoRefreshSummaries": {
+          "type": "boolean",
+          "default": true,
+          "description": "Context Summaries: when a file that already has a summary in .ai/summaries/ is saved, regenerate that summary to keep it fresh."
+        }
+      }
+    },
     "commands": [
       {
         "command": "aiReadability.scan",
@@ -54,6 +101,10 @@
       {
         "command": "aiReadability.sessionReport",
         "title": "AI-Readability: Session Intelligence"
+      },
+      {
+        "command": "aiReadability.distill",
+        "title": "AI-Readability: Generate Context Summaries"
       }
     ],
     "menus": {
@@ -62,6 +113,11 @@
           "command": "aiReadability.scan",
           "when": "explorerResourceIsFolder",
           "group": "7_modification@99"
+        },
+        {
+          "command": "aiReadability.distill",
+          "when": "explorerResourceIsFolder",
+          "group": "7_modification@100"
         }
       ]
     },
@@ -114,6 +170,6 @@
     ]
   },
   "dependencies": {
-    "ai-readability": "^0.2.2"
+    "ai-readability": "^0.4.0"
   }
 }
