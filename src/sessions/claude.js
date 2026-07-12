@@ -18,9 +18,13 @@ function projectLabel(cwd) {
 
 // Claude Code: ~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl
 // Each assistant line carries message.usage with per-turn token counts.
+//
+// Two-pass approach:
+//   Pass 1 – collect ALL turns per session (tracks true session start time).
+//   Pass 2 – keep sessions whose last turn >= cutoff; sum tokens only for
+//             turns within the window so the "14-day cost" is accurate.
 function parse(workspacePath, cutoff) {
   const root = ROOT();
-  const map = new Map();
 
   let projDirs;
   try {
@@ -28,6 +32,9 @@ function parse(workspacePath, cutoff) {
       .filter(d => d.isDirectory())
       .map(d => path.join(root, d.name));
   } catch { return []; }
+
+  // sid -> { cwd, minTs, maxTs, turns: [{ts, u, model}] }
+  const bySession = new Map();
 
   for (const projPath of projDirs) {
     let files;
@@ -45,34 +52,47 @@ function parse(workspacePath, cutoff) {
         if (obj.type !== 'assistant' || !obj.message?.usage) continue;
 
         const ts = new Date(obj.timestamp).getTime();
-        if (isNaN(ts) || ts < cutoff) continue;
+        if (isNaN(ts)) continue;
 
         const sid = obj.sessionId;
-        if (!map.has(sid)) {
-          const cwd = obj.cwd || '';
-          map.set(sid, mkSession(sid, cwd, ts, workspacePath));
+        if (!bySession.has(sid)) {
+          bySession.set(sid, { cwd: obj.cwd || '', minTs: ts, maxTs: ts, turns: [] });
         }
-        const s = map.get(sid);
-        s.firstTs = Math.min(s.firstTs, ts);
-        s.lastTs  = Math.max(s.lastTs, ts);
-        if (obj.message.model) s.model = obj.message.model;
-
-        const u = obj.message.usage;
-        const input       = u.input_tokens || 0;
-        const cacheRead   = u.cache_read_input_tokens || 0;
-        const cacheCreate = u.cache_creation_input_tokens || 0;
-        const output      = u.output_tokens || 0;
-        s.inputTokens       += input;
-        s.cacheReadTokens   += cacheRead;
-        s.cacheCreateTokens += cacheCreate;
-        s.outputTokens      += output;
-        s.costUsd += calcCost('anthropic', s.model, { input, cacheRead, cacheCreate, output });
-        s.turns++;
+        const sd = bySession.get(sid);
+        if (ts < sd.minTs) sd.minTs = ts;
+        if (ts > sd.maxTs) sd.maxTs = ts;
+        sd.turns.push({ ts, u: obj.message.usage, model: obj.message.model });
       }
     }
   }
 
-  return [...map.values()];
+  // Pass 2: keep sessions with any activity within the window.
+  const result = [];
+  for (const [sid, sd] of bySession) {
+    if (sd.maxTs < cutoff) continue; // session's last turn is before the window
+
+    const s = mkSession(sid, sd.cwd, sd.minTs, workspacePath);
+    s.lastTs = sd.maxTs;
+
+    for (const { ts, u, model } of sd.turns) {
+      if (ts < cutoff) continue; // count only in-window turns for cost totals
+      if (model) s.model = model;
+      const input       = u.input_tokens || 0;
+      const cacheRead   = u.cache_read_input_tokens || 0;
+      const cacheCreate = u.cache_creation_input_tokens || 0;
+      const output      = u.output_tokens || 0;
+      s.inputTokens       += input;
+      s.cacheReadTokens   += cacheRead;
+      s.cacheCreateTokens += cacheCreate;
+      s.outputTokens      += output;
+      s.costUsd += calcCost('anthropic', s.model, { input, cacheRead, cacheCreate, output });
+      s.turns++;
+    }
+
+    if (s.turns > 0) result.push(s);
+  }
+
+  return result;
 }
 
 function mkSession(sid, cwd, ts, workspacePath) {

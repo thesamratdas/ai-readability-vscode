@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { parseAllSessions, summarize, shortModelName, NO_LOCAL_USAGE_TOOLS } = require('./sessionParser');
+const { inputRate } = require('./sessions/cost');
 
 // ── grade ThemeColors (IDs registered in package.json contributes.colors) ──────
 
@@ -25,12 +26,14 @@ const fileCache = new Map();
 let repoSummary = null;
 
 let scanTimer = null;
-let _reportPanel = null;
-let _sessionPanel = null;
-let _distillPanel = null;
-let _distillRoot = null;  // root used for the currently displayed distill report
+let _mainPanel = null;          // single unified webview panel for all three views
+let _activeTab = 'report';      // 'report' | 'sessions' | 'distill'
+let _distillRoot = null;
 let _distillRefreshTimer = null;
-let _currentRoot = null; // root used for the currently displayed report
+let _currentRoot = null;
+let _lastReport = null;         // cached scan result so tab-switching back is instant
+let _lastReportRoot = null;
+let _lastDistillResult = null;  // cached distill result; reused by Generate to avoid re-scan
 
 // Session Intelligence: cache the widest (90-day) parse once, then filter in
 // memory so range/tool changes are instant without re-reading every .jsonl.
@@ -65,8 +68,9 @@ function gradeOfLocal(v) {
 // ── small utilities ────────────────────────────────────────────────────────────
 
 function fmtTokens(n) {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
-  if (n >= 1_000)     return (n / 1_000).toFixed(1) + 'K';
+  if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(1) + 'B';
+  if (n >= 1_000_000)     return (n / 1_000_000).toFixed(1) + 'M';
+  if (n >= 1_000)         return (n / 1_000).toFixed(1) + 'K';
   return String(n);
 }
 
@@ -93,13 +97,13 @@ async function computeReport(root) {
   // exported from core.js — no local duplicates needed.
   const { scoreRepo, gradeOf, MODELS, reasonFor, computePatterns } = await getLib();
   const result = scoreRepo(root, scanOptions());
-  const { total, score, grade, files } = result;
+  const { total, score, grade, files, skippedFiles = 0 } = result;
 
   if (!files.length) {
     return {
       root, total: 0, score: 0, grade: 'F', files: [], flagged: [],
       keptTokens: 0, keptGrade: 'F', savedTokens: 0, savedPct: 0,
-      patterns: [], contextFitRows: [], anyEstimate: false, fileCount: 0,
+      patterns: [], contextFitRows: [], anyEstimate: false, fileCount: 0, skippedFiles,
     };
   }
 
@@ -144,7 +148,7 @@ async function computeReport(root) {
   return {
     root, total, score, grade, files, flagged,
     keptTokens, keptGrade, savedTokens, savedPct,
-    patterns, contextFitRows, anyEstimate, fileCount: files.length,
+    patterns, contextFitRows, anyEstimate, fileCount: files.length, skippedFiles,
   };
 }
 
@@ -231,7 +235,7 @@ async function refreshSummaryOnSave(uri) {
     const oldHash = (old.match(/source-hash:\s*`([a-f0-9]+)`/) || [])[1];
     if (oldHash && oldHash === cand.hash) return; // unchanged — nothing to do
     fs.writeFileSync(summaryPath, renderSummary(cand));
-    if (_distillPanel && _distillRoot === root) {
+    if (_mainPanel && _activeTab === 'distill' && _distillRoot === root) {
       clearTimeout(_distillRefreshTimer);
       _distillRefreshTimer = setTimeout(() => showDistillReportRef(root), 800);
     }
@@ -450,7 +454,7 @@ table { border-collapse: collapse; width: 100%; }
 th {
   text-align: left; padding: 6px 10px;
   font-size: .75em; text-transform: uppercase; letter-spacing: .06em;
-  color: var(--ai-accent); opacity: 0.75;
+  color: var(--ai-accent);
   border-bottom: 1px solid var(--ai-accent-border);
 }
 td {
@@ -672,16 +676,39 @@ code {
 .delta-flat { opacity: 0.6; }
 
 /* ── Daily activity chart ── */
-.daily-chart { display: flex; align-items: flex-end; gap: 2px; height: 120px; padding: 6px 0 0; }
-.daily-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.daily-chart-wrap { position: relative; }
+.daily-grid {
+  position: absolute; inset: 0 0 24px 0; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.daily-grid-line {
+  width: 100%; border-top: 1px dashed var(--vscode-panel-border); opacity: 0.45;
+}
+.daily-chart { display: flex; align-items: flex-end; gap: 2px; height: 180px; padding: 0; position: relative; }
+.daily-col {
+  flex: 1 1 0; min-width: 0;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: center; height: 100%; gap: 3px; position: relative;
+}
+.daily-val {
+  font-size: 0.6em; opacity: 0; color: var(--ai-accent); white-space: nowrap;
+  transition: opacity .15s; line-height: 1; pointer-events: none;
+  position: absolute; bottom: 100%; margin-bottom: 3px;
+}
+.daily-col:hover .daily-val { opacity: 1; }
 .daily-bar {
   width: 100%; min-height: 2px; border-radius: 3px 3px 0 0;
-  background: linear-gradient(180deg, var(--ai-accent), rgba(0,229,176,0.4));
-  transition: height .5s cubic-bezier(.2,.7,.3,1), opacity .12s;
+  background: linear-gradient(180deg, var(--ai-accent) 0%, rgba(0,229,176,0.55) 60%, rgba(0,229,176,0.18) 100%);
+  transition: height .5s cubic-bezier(.2,.7,.3,1), opacity .15s, box-shadow .15s;
+  box-shadow: 0 0 0 0 rgba(0,229,176,0);
 }
-.daily-col:hover .daily-bar { opacity: 0.78; }
+.daily-col:hover .daily-bar { opacity: 0.85; box-shadow: 0 0 12px rgba(0,229,176,0.35); }
 .daily-bar.empty { background: var(--vscode-editorWidget-background); }
-.daily-axis { display: flex; justify-content: space-between; font-size: 0.68em; opacity: 0.45; margin-top: 6px; }
+.daily-axis {
+  display: flex; justify-content: space-between;
+  font-size: 0.68em; opacity: 0.5; margin-top: 6px;
+  font-family: var(--vscode-editor-font-family);
+}
 
 /* ── Segmented breakdown bar (by model / by tool) ── */
 .seg-bar { display: flex; height: 14px; border-radius: 5px; overflow: hidden; margin: 8px 0 10px; }
@@ -706,13 +733,13 @@ code {
 /* ── Sticky table header for long lists ── */
 .scroll-table { max-height: 420px; overflow: auto; border-radius: 6px; border: 1px solid var(--vscode-panel-border); }
 .scroll-table table { border-collapse: separate; border-spacing: 0; }
-.scroll-table thead th { position: sticky; top: 0; z-index: 1; background: var(--vscode-editor-background); }
+.scroll-table thead th { position: sticky; top: 0; z-index: 10; background: var(--vscode-editor-background); box-shadow: 0 1px 0 var(--ai-accent-border); border-bottom: none; }
 tr.cur-ws td { background: var(--ai-accent-dim); }
 
 /* ── Context-fit provider accordion ── */
 .provider-accordion { display: flex; flex-direction: column; gap: 8px; }
 .prov-group { border: 1px solid var(--vscode-panel-border); border-radius: 8px; overflow: hidden; background: var(--vscode-sideBar-background); }
-.prov-group.open { border-color: var(--ai-accent-border); }
+.prov-group:hover, .prov-group:focus-within { border-color: var(--ai-accent-border); }
 .prov-summary {
   display: flex; align-items: center; gap: 12px; width: 100%;
   padding: 11px 14px; cursor: pointer; text-align: left;
@@ -722,15 +749,16 @@ tr.cur-ws td { background: var(--ai-accent-dim); }
 }
 .prov-summary:hover { background: var(--ai-accent-dim); }
 .prov-summary .chevron { display: inline-block; transition: transform .25s ease; opacity: 0.6; font-size: 0.85em; }
-.prov-group.open .chevron { transform: rotate(90deg); color: var(--ai-accent); opacity: 1; }
+.prov-group:hover .chevron, .prov-group:focus-within .chevron { transform: rotate(90deg); color: var(--ai-accent); opacity: 1; }
 .prov-name { font-weight: 600; min-width: 92px; }
 .prov-meta { opacity: 0.55; font-size: 0.85em; flex: 1; }
 .prov-cost { opacity: 0.8; font-size: 0.86em; }
 .fit-chip.partial { background: rgba(234,179,8,0.12); color: var(--vscode-charts-yellow); border: 1px solid rgba(234,179,8,0.3); }
 /* animated reveal */
-.prov-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .28s cubic-bezier(.3,.7,.3,1); }
-.prov-group.open .prov-body { grid-template-rows: 1fr; }
+.prov-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s cubic-bezier(.3,.7,.3,1); }
+.prov-group:hover .prov-body, .prov-group:focus-within .prov-body { grid-template-rows: 1fr; }
 .prov-body-inner { overflow: hidden; min-height: 0; }
+.prov-group:hover .prov-body-inner, .prov-group:focus-within .prov-body-inner { overflow-y: auto; max-height: 300px; }
 .model-row {
   display: grid; grid-template-columns: 1.6fr 0.7fr 1.3fr 0.9fr auto;
   align-items: center; gap: 10px;
@@ -751,6 +779,25 @@ tr.cur-ws td { background: var(--ai-accent-dim); }
   background: var(--vscode-textCodeBlock-background, var(--vscode-textBlockQuote-background));
   border-top: 1px solid var(--vscode-panel-border);
 }
+
+/* ── Tab navigation bar ── */
+.tab-bar {
+  display: flex; margin: -24px -32px 28px;
+  padding: 0 24px;
+  background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background));
+  border-bottom: 1px solid var(--vscode-panel-border);
+  overflow-x: auto; white-space: nowrap;
+}
+.tab-btn {
+  flex-shrink: 0; padding: 10px 18px; margin-bottom: -1px;
+  border: none; border-bottom: 2px solid transparent;
+  background: transparent; cursor: pointer;
+  color: var(--vscode-editor-foreground); opacity: 0.6;
+  font-family: var(--vscode-font-family); font-size: 0.92em;
+  transition: opacity .15s, border-color .15s, background .15s;
+}
+.tab-btn:hover { opacity: 0.9; background: var(--ai-accent-dim); }
+.tab-btn.active { opacity: 1; font-weight: 600; color: var(--ai-accent); border-bottom-color: var(--ai-accent); }
 
 /* ── Entrance animation + reduced-motion ── */
 section, .summary-card, .kpi, .tool-card { animation: ai-fade-in .35s ease both; }
@@ -783,20 +830,27 @@ function sessionTokens(s) {
 }
 
 // One bucket per calendar day across the window (oldest → newest), zero-filled.
+// Local-date key so bucket assignment matches the user's clock, not UTC.
+function localDateKey(ts) {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' +
+    String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0');
+}
+
 function groupByDay(sessions, days) {
-  const now = new Date();
+  const now = Date.now();
   const buckets = [];
   const index = new Map();
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * DAY_MS);
-    const key = d.toISOString().slice(0, 10);
-    const b = { key, ts: d.getTime(), label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), cost: 0, tokens: 0, count: 0 };
+    const ts = now - i * DAY_MS;
+    const key = localDateKey(ts);
+    const b = { key, ts, label: new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), cost: 0, tokens: 0, count: 0 };
     buckets.push(b);
     index.set(key, b);
   }
   for (const s of sessions) {
-    const key = new Date(s.lastTs).toISOString().slice(0, 10);
-    const b = index.get(key);
+    const b = index.get(localDateKey(s.lastTs));
     if (b) { b.cost += s.costUsd; b.tokens += sessionTokens(s); b.count++; }
   }
   return buckets;
@@ -814,19 +868,21 @@ function aggregateBy(sessions, keyFn) {
   return [...map.values()].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
 }
 
-// Claude cache savings estimate: cache reads bill at 0.1× input, so ~0.9× saved.
-// Uses a representative $3/MTok Anthropic input rate — clearly an estimate.
+// Claude cache savings: cache reads bill at 0.1× input, saving 0.9× per token.
+// Uses the real per-model input rate so Haiku/Opus/Sonnet users all get accurate figures.
 function cacheSavings(sessions) {
-  let cacheRead = 0, inputSide = 0;
+  let savedUsd = 0, cacheRead = 0, inputSide = 0;
   for (const s of sessions) {
     if (s.tool !== 'claude') continue;
+    const ratePerTok = inputRate('anthropic', s.model) / 1_000_000;
+    savedUsd  += s.cacheReadTokens * ratePerTok * 0.9; // saved = full price minus 0.1× paid
     cacheRead += s.cacheReadTokens;
     inputSide += s.inputTokens + s.cacheReadTokens + s.cacheCreateTokens;
   }
   if (!cacheRead) return null;
   return {
     pct: inputSide ? Math.round(cacheRead / inputSide * 100) : 0,
-    usd: cacheRead / 1_000_000 * 3 * 0.9,
+    usd: savedUsd,
   };
 }
 
@@ -864,10 +920,9 @@ function buildSessionHtml(view) {
   // ── toolbar + filter bar ────────────────────────────────────────────────────
   const toolbarHtml =
     '<div class="toolbar">' +
-    '<button class="tool-btn primary" id="open-report">📊 Scan Report</button>' +
     '<button class="tool-btn" id="refresh-btn">↻ Refresh</button>' +
-    '<button class="tool-btn" id="copy-csv">⇩ CSV</button>' +
-    '<button class="tool-btn" id="copy-json">⇩ JSON</button>' +
+    '<button class="tool-btn" id="dl-csv">⇩ CSV</button>' +
+    '<button class="tool-btn" id="dl-json">⇩ JSON</button>' +
     '</div>';
 
   const dayBtns = DAY_OPTIONS.map(d =>
@@ -946,14 +1001,25 @@ function buildSessionHtml(view) {
   const maxDay = Math.max(1, ...daily.map(d => d[metric]));
   const cols = daily.map(d => {
     const h = Math.round(d[metric] / maxDay * 100);
+    const valStr = d[metric] ? (metric === 'cost' ? fmtCost(d.cost) : fmtTokens(d.tokens)) : '';
     const title = d.label + ' · ' + (metric === 'cost' ? fmtCost(d.cost) : fmtTokens(d.tokens) + ' tok') + ' · ' + d.count + ' sess';
-    return '<div class="daily-col" title="' + escHtml(title) + '"><div class="daily-bar' + (d[metric] ? '' : ' empty') + '" style="height:' + h + '%"></div></div>';
+    return '<div class="daily-col" title="' + escHtml(title) + '">' +
+      (valStr ? '<span class="daily-val">' + escHtml(valStr) + '</span>' : '') +
+      '<div class="daily-bar' + (d[metric] ? '' : ' empty') + '" style="height:' + h + '%"></div>' +
+      '</div>';
   }).join('');
-  const axis = '<div class="daily-axis"><span>' + escHtml(daily[0]?.label || '') + '</span>' +
+  // 3 horizontal grid lines at 25%, 50%, 75% from bottom
+  const gridLines = '<div class="daily-grid">' +
+    '<div class="daily-grid-line"></div><div class="daily-grid-line"></div>' +
+    '<div class="daily-grid-line"></div><div class="daily-grid-line"></div>' +
+    '</div>';
+  const axis = '<div class="daily-axis">' +
+    '<span>' + escHtml(daily[0]?.label || '') + '</span>' +
     '<span>' + escHtml(daily[Math.floor(daily.length / 2)]?.label || '') + '</span>' +
     '<span>' + escHtml(daily[daily.length - 1]?.label || '') + '</span></div>';
   const dailyHtml = '<section><h2>Daily ' + (metric === 'cost' ? 'Spend' : 'Tokens') + '</h2>' +
-    '<div class="daily-chart">' + cols + '</div>' + axis + '</section>';
+    '<div class="daily-chart-wrap">' + gridLines +
+    '<div class="daily-chart">' + cols + '</div></div>' + axis + '</section>';
 
   // ── cost by model ─────────────────────────────────────────────────────────────
   const modelHtml = totals.costUsd > 0
@@ -989,6 +1055,24 @@ function buildSessionHtml(view) {
       parts.map(p => '<div class="token-seg ' + p.cls + '" style="width:' + p.pct + '%" title="' + p.label + ': ' + fmtNum(p.val) + ' tok">' + (p.pct > 6 ? p.pct + '%' : '') + '</div>').join('') +
       '</div><div class="token-legend">' +
       parts.map(p => '<span><span class="tok-dot ' + p.cls + '"></span>' + p.label + ' — ' + fmtTokens(p.val) + ' (' + p.pct + '%)</span>').join('') +
+      '</div></section>';
+  }
+
+  // ── token analytics ──────────────────────────────────────────────────────────
+  let tokenAnalyticsHtml = '';
+  if (totalTok > 0 && totals.turns > 0) {
+    // Hit rate = cache reads / (cache reads + uncached inputs); create tokens are
+    // write-side fills, not requests, so they don't belong in the denominator.
+    const cacheEligible = totals.cacheReadTokens + totals.inputTokens;
+    const cacheHitPct = cacheEligible ? Math.round(totals.cacheReadTokens / cacheEligible * 100) : 0;
+    const tokPerTurn = Math.round(totalTok / totals.turns);
+    const tokPerSession = Math.round(totalTok / Math.max(totals.sessions, 1));
+    const outputRatio = totalTok ? +(totals.outputTokens / totalTok * 100).toFixed(1) : 0;
+    tokenAnalyticsHtml = '<section><h2>Token Analytics</h2><div class="kpi-grid">' +
+      kpi('Cache hit rate', cacheHitPct + '%', fmtTokens(totals.cacheReadTokens) + ' cache-read tok') +
+      kpi('Tokens / turn', fmtTokens(tokPerTurn), totals.turns + ' turns total') +
+      kpi('Tokens / session', fmtTokens(tokPerSession), totals.sessions + ' sessions') +
+      kpi('Output ratio', outputRatio + '%', fmtTokens(totals.outputTokens) + ' out of ' + fmtTokens(totalTok) + ' total') +
       '</div></section>';
   }
 
@@ -1033,7 +1117,7 @@ function buildSessionHtml(view) {
   }));
 
   const body = toolbarHtml + filterHtml + kpiHtml + summaryHtml + toolHtml +
-    dailyHtml + modelHtml + projHtml + compositionHtml + insightHtml + tableHtml +
+    dailyHtml + modelHtml + projHtml + compositionHtml + tokenAnalyticsHtml + insightHtml + tableHtml +
     detectedSection(toolsDetected);
 
   return sessionShell(nonce, wsName, body, JSON.stringify(exportData).replace(/</g, '\\u003c'), days, tool);
@@ -1072,25 +1156,38 @@ function detectedSection(toolsDetected) {
     '<p class="footnote">Subscription assistants (Copilot, Cursor, Kiro, Windsurf) don\'t write per-token usage to disk, so cost can\'t be measured locally.</p></section>';
 }
 
+function tabBar(active) {
+  const TABS = [
+    { id: 'report',   label: '📊 Scan Report' },
+    { id: 'sessions', label: '💰 Session Costs' },
+    { id: 'distill',  label: '🧭 Summaries' },
+  ];
+  return '<nav class="tab-bar">' +
+    TABS.map(t =>
+      '<button class="tab-btn' + (t.id === active ? ' active' : '') +
+      '" data-tab="' + t.id + '">' + t.label + '</button>'
+    ).join('') + '</nav>';
+}
+
 function sessionShell(nonce, wsName, body, exportJson, days, tool) {
   const script =
     'var v=acquireVsCodeApi();' +
     'function send(c,x){var m=Object.assign({command:c},x||{});v.postMessage(m);}' +
-    'document.getElementById("open-report").onclick=function(){send("openReport");};' +
+    'document.querySelectorAll(".tab-btn").forEach(function(b){b.addEventListener("click",function(){send("switchTab",{tab:b.dataset.tab});});});' +
     'document.getElementById("refresh-btn").onclick=function(){send("refresh");};' +
     'var segD=document.getElementById("seg-days");if(segD)segD.addEventListener("click",function(e){var b=e.target.closest("button");if(b)send("refilter",{days:+b.dataset.days,tool:' + JSON.stringify(tool) + '});});' +
     'var segT=document.getElementById("seg-tool");if(segT)segT.addEventListener("click",function(e){var b=e.target.closest("button");if(b)send("refilter",{days:' + days + ',tool:b.dataset.tool});});' +
     'var DATA=' + exportJson + ';' +
     'function toCSV(){var h=["date","tool","project","model","turns","tokens","costUsd"];var lines=[h.join(",")];DATA.forEach(function(r){lines.push(h.map(function(k){var val=r[k]==null?"":(""+r[k]);return /[",\\n]/.test(val)?\'"\'+val.replace(/"/g,\'""\')+\'"\':val;}).join(","));});return lines.join("\\n");}' +
-    'function copy(t,btn,lbl){navigator.clipboard.writeText(t).then(function(){var o=btn.textContent;btn.textContent="✓ Copied";setTimeout(function(){btn.textContent=o;},1500);});}' +
-    'var c1=document.getElementById("copy-csv");if(c1)c1.onclick=function(){copy(toCSV(),c1);};' +
-    'var c2=document.getElementById("copy-json");if(c2)c2.onclick=function(){copy(JSON.stringify(DATA,null,2),c2);};' +
+    'var d1=document.getElementById("dl-csv");if(d1)d1.onclick=function(){v.postMessage({command:"downloadFile",format:"csv",data:toCSV()});};' +
+    'var d2=document.getElementById("dl-json");if(d2)d2.onclick=function(){v.postMessage({command:"downloadFile",format:"json",data:JSON.stringify(DATA,null,2)});};' +
     'var ps=document.getElementById("proj-search");if(ps)ps.addEventListener("input",function(){var q=ps.value.toLowerCase();document.querySelectorAll("#sess-body tr").forEach(function(tr){tr.style.display=(!q||tr.dataset.project.indexOf(q)>=0)?"":"none";});});';
 
   return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'nonce-' + nonce + '\';">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>AI-Readability — Session Intelligence</title><style>' + WEBVIEW_CSS + '</style></head><body>' +
+    tabBar('sessions') +
     '<div class="page-head"><div><h1>Session Intelligence</h1>' +
     '<p class="subtitle">' + escHtml(wsName || 'All projects') + ' &mdash; multi-tool AI session history</p></div></div>' +
     body +
@@ -1107,8 +1204,6 @@ function buildDistillHtml(result, root) {
   const toolbar =
     '<div class="toolbar">' +
     '<button class="tool-btn primary" id="gen-btn">✨ Generate .ai/summaries</button>' +
-    '<button class="tool-btn" id="open-report">📊 Scan Report</button>' +
-    '<button class="tool-btn" id="open-sessions">💰 Session Costs</button>' +
     '</div>';
 
   if (!candidates.length) {
@@ -1152,17 +1247,16 @@ function buildDistillHtml(result, root) {
 function distillShell(nonce, root, body) {
   const script =
     'var v=acquireVsCodeApi();' +
-    'function on(id,c){var e=document.getElementById(id);if(e)e.onclick=function(){v.postMessage({command:c});};}' +
-    'on("gen-btn","writeSummaries");on("open-report","openReport");on("open-sessions","openSessions");' +
-    'document.querySelectorAll(".prov-summary").forEach(function(b){b.addEventListener("click",function(){' +
-    'var g=b.parentElement;var o=g.classList.toggle("open");b.setAttribute("aria-expanded",o?"true":"false");});});' +
+    'document.querySelectorAll(".tab-btn").forEach(function(b){b.addEventListener("click",function(){v.postMessage({command:"switchTab",tab:b.dataset.tab});});});' +
+    'var g=document.getElementById("gen-btn");if(g)g.onclick=function(){v.postMessage({command:"writeSummaries"});};' +
     'window.addEventListener("message",function(e){if(e.data&&e.data.command==="generated"){' +
-    'var g=document.getElementById("gen-btn");if(g)g.textContent="✓ Wrote "+e.data.written+" summaries";}});';
+    'var gb=document.getElementById("gen-btn");if(gb)gb.textContent="✓ Wrote "+e.data.written+" summaries";}});';
 
   return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'nonce-' + nonce + '\';">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>AI-Readability — Context Summaries</title><style>' + WEBVIEW_CSS + '</style></head><body>' +
+    tabBar('distill') +
     '<div class="page-head"><div><h1>Context Summaries</h1>' +
     '<p class="subtitle">' + escHtml(root) + ' &mdash; compress the files your AI keeps re-reading</p></div></div>' +
     body +
@@ -1177,7 +1271,7 @@ function buildWebviewHtml(report) {
   const {
     root, grade, score, total, files, flagged,
     keptGrade, savedTokens, savedPct, patterns,
-    contextFitRows, anyEstimate, fileCount,
+    contextFitRows, anyEstimate, fileCount, skippedFiles = 0,
   } = report;
   const top10 = files.slice(0, 10);
 
@@ -1193,6 +1287,7 @@ function buildWebviewHtml(report) {
     '<div class="stat-block"><div class="stat-val" title="' + fmtNum(total) + ' tokens">' + fmtTokens(total) + '</div><div class="stat-lbl">Tokens</div></div>' +
     '<div class="stat-block"><div class="stat-val">' + fileCount + '</div><div class="stat-lbl">Files</div></div>' +
     '<div class="stat-block"><div class="stat-val">' + flagged.length + '</div><div class="stat-lbl">Flagged</div></div>' +
+    (skippedFiles > 0 ? '<div class="stat-block" title="Files over the maxFileBytes limit were excluded from scoring"><div class="stat-val" style="color:var(--vscode-editorWarning-foreground)">' + skippedFiles + '</div><div class="stat-lbl">Skipped (size)</div></div>' : '') +
     '</div>' +
     '</div></div>' +
     '</section>';
@@ -1234,8 +1329,8 @@ function buildWebviewHtml(report) {
     const ctxStr = minCtx === maxCtx ? fmtCtx(minCtx) : fmtCtx(minCtx) + '–' + fmtCtx(maxCtx);
     const fitCls = fitCount === g.models.length ? 'fits' : fitCount === 0 ? 'overflow' : 'partial';
     const fitTxt = fitCount === g.models.length ? '✓ All fit' : fitCount === 0 ? '✗ None fit' : '✓ ' + fitCount + '/' + g.models.length + ' fit';
-    return '<div class="prov-group' + (i === 0 ? ' open' : '') + '">' +
-      '<button class="prov-summary" aria-expanded="' + (i === 0) + '">' +
+    return '<div class="prov-group">' +
+      '<button class="prov-summary">' +
       '<span class="chevron">▸</span>' +
       '<span class="prov-name">' + escHtml(g.provider) + '</span>' +
       '<span class="prov-meta">' + g.models.length + ' models · ' + ctxStr + ' ctx</span>' +
@@ -1302,21 +1397,11 @@ function buildWebviewHtml(report) {
       '</section>';
   }
 
-  // ── inline script (nonce-gated): acquireVsCodeApi + Fix button wiring ─────
+  // ── inline script (nonce-gated): acquireVsCodeApi + button wiring ────────
   const script =
     'var vscApi=acquireVsCodeApi();' +
-    // session-costs nav
-    'var sessBtn=document.getElementById("open-sessions");' +
-    'if(sessBtn){sessBtn.addEventListener("click",function(){vscApi.postMessage({command:"openSessions"});});}' +
-    'var distBtn=document.getElementById("open-distill");' +
-    'if(distBtn){distBtn.addEventListener("click",function(){vscApi.postMessage({command:"openDistill"});});}' +
-    // provider accordion toggle
-    'document.querySelectorAll(".prov-summary").forEach(function(b){' +
-    '  b.addEventListener("click",function(){' +
-    '    var g=b.parentElement;var open=g.classList.toggle("open");' +
-    '    b.setAttribute("aria-expanded",open?"true":"false");' +
-    '  });' +
-    '});' +
+    // tab switching (accordion now pure-CSS hover, no JS needed)
+    'document.querySelectorAll(".tab-btn").forEach(function(b){b.addEventListener("click",function(){vscApi.postMessage({command:"switchTab",tab:b.dataset.tab});});});' +
     // fix button
     'var btn=document.getElementById("fix-btn");' +
     'if(btn){' +
@@ -1361,12 +1446,9 @@ function buildWebviewHtml(report) {
     '<title>AI-Readability Report</title>' +
     '<style>' + WEBVIEW_CSS + '</style>' +
     '</head><body>' +
+    tabBar('report') +
     '<div class="page-head">' +
     '<div><h1>AI-Readability Report</h1><p class="subtitle">' + escHtml(root) + '</p></div>' +
-    '<div class="toolbar">' +
-    '<button class="tool-btn primary" id="open-sessions">💰 Session Costs</button>' +
-    '<button class="tool-btn" id="open-distill">🧭 Context Summaries</button>' +
-    '</div>' +
     '</div>' +
     summaryHtml +
     contextFitHtml +
@@ -1405,80 +1487,148 @@ function activate(context) {
     return writeAiignore(dest, report.patterns);
   }
 
-  // ── open / refresh the report panel ─────────────────────────────────────────
-  async function showReport(root) {
-    let report;
-    await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Window, title: 'AI-Readability: scanning…' },
-      async () => { report = await computeReport(root); }
+  // ── unified webview panel (all three views share one VS Code panel tab) ───────
+  function createMainPanel() {
+    _mainPanel = vscode.window.createWebviewPanel(
+      'aiReadabilityMain', 'AI-Readability',
+      vscode.ViewColumn.One,
+      { enableScripts: true, retainContextWhenHidden: true },
     );
-    if (!report) return;
+
+    _mainPanel.webview.onDidReceiveMessage(async (msg) => {
+      const root = _currentRoot || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+      // ── tab navigation ─────────────────────────────────────────────────────
+      if (msg.command === 'switchTab') {
+        if (msg.tab === 'report') {
+          const r = root;
+          if (!r) { vscode.window.showWarningMessage('AI-Readability: No folder open to scan.'); return; }
+          await showReport(r, { fromTabSwitch: true });
+        } else if (msg.tab === 'sessions') {
+          showSessionReport();
+        } else if (msg.tab === 'distill') {
+          const r = root;
+          if (!r) { vscode.window.showWarningMessage('AI-Readability: No folder open.'); return; }
+          await showDistillReport(r);
+        }
+        return;
+      }
+
+      // ── scan report messages ───────────────────────────────────────────────
+      if (msg.command === 'openFile') {
+        if (!root) return;
+        const fullPath = path.resolve(root, msg.path);
+        const rel = path.relative(root, fullPath);
+        // Guard: reject traversal paths that escape the workspace root.
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return;
+        vscode.workspace.openTextDocument(fullPath).then(
+          doc => vscode.window.showTextDocument(doc, { preview: false }), () => {}
+        );
+        return;
+      }
+      if (msg.command === 'fix') {
+        if (!root) return;
+        const added = await doFix(root);
+        if (added > 0) {
+          vscode.window.showInformationMessage('AI-Readability: Written .aiignore — ' + added + ' pattern(s) added.');
+          await showReport(root);
+        } else {
+          _mainPanel?.webview.postMessage({ command: 'fixDone', added: 0 });
+        }
+        return;
+      }
+
+      // ── session messages ───────────────────────────────────────────────────
+      if (msg.command === 'refilter') { showSessionReport({ days: msg.days, tool: msg.tool }); return; }
+      if (msg.command === 'refresh')  { showSessionReport({ refresh: true }); return; }
+      if (msg.command === 'downloadFile') {
+        const ext = msg.format === 'csv' ? 'csv' : 'json';
+        const stamp = new Date().toISOString().slice(0, 10);
+        const defaultUri = vscode.Uri.file(
+          path.join(require('os').homedir(), 'ai-sessions-' + stamp + '.' + ext)
+        );
+        vscode.window.showSaveDialog({
+          defaultUri,
+          saveLabel: 'Save ' + ext.toUpperCase(),
+          filters: ext === 'csv' ? { 'CSV': ['csv'] } : { 'JSON': ['json'] },
+        }).then(uri => {
+          if (!uri) return;
+          vscode.workspace.fs.writeFile(uri, Buffer.from(msg.data, 'utf8')).then(
+            () => vscode.window.showInformationMessage('Saved ' + path.basename(uri.fsPath)),
+            err => vscode.window.showErrorMessage('AI-Readability: save failed — ' + err.message)
+          );
+        });
+        return;
+      }
+
+      // ── distill messages ───────────────────────────────────────────────────
+      if (msg.command === 'writeSummaries') {
+        const r = _distillRoot || root;
+        if (!r) return;
+        try {
+          const { distillRepo, writeSummaries } = await getLib();
+          // Reuse the candidates already shown in the preview; only re-run if stale.
+          const candidates =
+            (_lastDistillResult && _distillRoot === r)
+              ? _lastDistillResult.candidates
+              : distillRepo(r, distillOptions()).candidates;
+          const w = writeSummaries(r, candidates);
+          _mainPanel?.webview.postMessage({ command: 'generated', written: w.written });
+          const open = await vscode.window.showInformationMessage(
+            'AI-Readability: wrote ' + w.written + ' context summaries to .ai/summaries/.', 'Open CONTEXT_MAP');
+          if (open) {
+            vscode.workspace.openTextDocument(w.indexPath).then(
+              d => vscode.window.showTextDocument(d, { preview: false }), () => {});
+          }
+        } catch (err) {
+          vscode.window.showErrorMessage('AI-Readability: could not write summaries — ' + err.message);
+        }
+        return;
+      }
+    }, null, context.subscriptions);
+
+    _mainPanel.onDidDispose(() => {
+      _mainPanel = null; _lastReport = null; _lastReportRoot = null; _lastDistillResult = null;
+      if (_distillRefreshTimer) { clearTimeout(_distillRefreshTimer); _distillRefreshTimer = null; }
+    }, null, context.subscriptions);
+  }
+
+  // ── open / refresh the report panel ─────────────────────────────────────────
+  async function showReport(root, opts) {
+    const fromTabSwitch = opts?.fromTabSwitch;
+    let report;
+
+    if (fromTabSwitch && _lastReport && _lastReportRoot === root) {
+      report = _lastReport; // instant — no re-scan
+    } else {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Window, title: 'AI-Readability: scanning…' },
+        async () => { report = await computeReport(root); }
+      );
+      if (!report) return;
+      _lastReport = report;
+      _lastReportRoot = root;
+
+      // Sync cache + status bar on a fresh compute
+      fileCache.clear();
+      for (const f of report.files) {
+        fileCache.set(path.resolve(root, f.file), { grade: f.grade, tokens: f.tokens, value: f.value, rel: f.file });
+      }
+      repoSummary = { grade: report.grade, total: report.total, score: report.score, flaggedCount: report.flagged.length };
+      updateStatusBar(statusBar);
+      provider.refresh();
+    }
 
     _currentRoot = root;
-
-    // Sync cache + status bar whenever we do a full compute
-    fileCache.clear();
-    for (const f of report.files) {
-      fileCache.set(path.resolve(root, f.file), { grade: f.grade, tokens: f.tokens, value: f.value, rel: f.file });
-    }
-    repoSummary = { grade: report.grade, total: report.total, score: report.score, flaggedCount: report.flagged.length };
-    updateStatusBar(statusBar);
-    provider.refresh();
-
+    _activeTab = 'report';
     const html = buildWebviewHtml(report);
 
-    if (_reportPanel) {
-      _reportPanel.reveal(vscode.ViewColumn.One);
-      _reportPanel.webview.html = html;
+    if (_mainPanel) {
+      _mainPanel.reveal(vscode.ViewColumn.One);
+      _mainPanel.webview.html = html;
     } else {
-      _reportPanel = vscode.window.createWebviewPanel(
-        'aiReadabilityReport',
-        'AI-Readability Report',
-        vscode.ViewColumn.One,
-        { enableScripts: true, retainContextWhenHidden: true },
-      );
-      _reportPanel.webview.html = html;
-
-      // Handle Fix button messages from the webview
-      _reportPanel.webview.onDidReceiveMessage(async (msg) => {
-        const msgRoot = _currentRoot || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        if (!msgRoot) return;
-
-        if (msg.command === 'openSessions') {
-          showSessionReport();
-          return;
-        }
-
-        if (msg.command === 'openDistill') {
-          showDistillReport(msgRoot);
-          return;
-        }
-
-        if (msg.command === 'openFile') {
-          const fullPath = path.resolve(msgRoot, msg.path);
-          vscode.workspace.openTextDocument(fullPath).then(
-            doc => vscode.window.showTextDocument(doc, { preview: false }),
-            () => {}
-          );
-          return;
-        }
-
-        if (msg.command === 'fix') {
-          const added = await doFix(msgRoot);
-          if (added > 0) {
-            vscode.window.showInformationMessage(
-              'AI-Readability: Written .aiignore — ' + added + ' pattern(s) added.'
-            );
-            await showReport(msgRoot);
-          } else {
-            if (_reportPanel) {
-              _reportPanel.webview.postMessage({ command: 'fixDone', added: 0 });
-            }
-          }
-        }
-      }, null, context.subscriptions);
-
-      _reportPanel.onDidDispose(() => { _reportPanel = null; }, null, context.subscriptions);
+      createMainPanel();
+      _mainPanel.webview.html = html;
     }
   }
 
@@ -1514,29 +1664,15 @@ function activate(context) {
     const filtered = allSessions.filter(s => s.lastTs >= cutoff && (tool === 'all' || s.tool === tool));
     const { totals, byTool } = summarize(filtered);
 
+    _activeTab = 'sessions';
     const html = buildSessionHtml({ sessions: filtered, totals, byTool, toolsDetected, allSessions, wsName, days, tool });
 
-    if (_sessionPanel) {
-      _sessionPanel.reveal(vscode.ViewColumn.One);
-      _sessionPanel.webview.html = html;
+    if (_mainPanel) {
+      _mainPanel.reveal(vscode.ViewColumn.One);
+      _mainPanel.webview.html = html;
     } else {
-      _sessionPanel = vscode.window.createWebviewPanel(
-        'aiReadabilitySession',
-        'AI-Readability: Sessions',
-        vscode.ViewColumn.One,
-        { enableScripts: true, retainContextWhenHidden: true },
-      );
-      _sessionPanel.webview.html = html;
-      _sessionPanel.webview.onDidReceiveMessage((msg) => {
-        if (msg.command === 'refilter') showSessionReport({ days: msg.days, tool: msg.tool });
-        else if (msg.command === 'refresh') showSessionReport({ refresh: true });
-        else if (msg.command === 'openReport') {
-          const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-          if (root) showReport(root);
-          else vscode.window.showWarningMessage('AI-Readability: No folder open to scan.');
-        }
-      }, null, context.subscriptions);
-      _sessionPanel.onDidDispose(() => { _sessionPanel = null; }, null, context.subscriptions);
+      createMainPanel();
+      _mainPanel.webview.html = html;
     }
   }
 
@@ -1567,40 +1703,16 @@ function activate(context) {
     if (!result) return;
 
     _distillRoot = root;
+    _lastDistillResult = result;
+    _activeTab = 'distill';
     const html = buildDistillHtml(result, root);
 
-    if (_distillPanel) {
-      _distillPanel.reveal(vscode.ViewColumn.One);
-      _distillPanel.webview.html = html;
+    if (_mainPanel) {
+      _mainPanel.reveal(vscode.ViewColumn.One);
+      _mainPanel.webview.html = html;
     } else {
-      _distillPanel = vscode.window.createWebviewPanel(
-        'aiReadabilityDistill', 'AI-Readability: Context Summaries',
-        vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true },
-      );
-      _distillPanel.webview.html = html;
-      _distillPanel.webview.onDidReceiveMessage(async (msg) => {
-        const r = _distillRoot || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        if (!r) return;
-        if (msg.command === 'openReport') showReport(r);
-        else if (msg.command === 'openSessions') showSessionReport();
-        else if (msg.command === 'writeSummaries') {
-          try {
-            const { distillRepo, writeSummaries } = await getLib();
-            const fresh = distillRepo(r, distillOptions());
-            const w = writeSummaries(r, fresh.candidates);
-            _distillPanel.webview.postMessage({ command: 'generated', written: w.written });
-            const open = await vscode.window.showInformationMessage(
-              'AI-Readability: wrote ' + w.written + ' context summaries to .ai/summaries/.', 'Open CONTEXT_MAP');
-            if (open) {
-              vscode.workspace.openTextDocument(w.indexPath).then(
-                d => vscode.window.showTextDocument(d, { preview: false }), () => {});
-            }
-          } catch (err) {
-            vscode.window.showErrorMessage('AI-Readability: could not write summaries — ' + err.message);
-          }
-        }
-      }, null, context.subscriptions);
-      _distillPanel.onDidDispose(() => { _distillPanel = null; }, null, context.subscriptions);
+      createMainPanel();
+      _mainPanel.webview.html = html;
     }
   }
   showDistillReportRef = showDistillReport; // let save-time refresh re-render the panel
