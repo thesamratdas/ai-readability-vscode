@@ -41,8 +41,9 @@
   ],
   "scripts": {
     "build": "esbuild src/extension.js --bundle --external:vscode --format=cjs --platform=node --minify --outfile=dist/extension.js",
-    "package": "npm run build && vsce package",
-    "publish": "npm run build && vsce publish"
+    "test": "node test/smoke.js",
+    "package": "npm run build && vsce package --no-dependencies",
+    "publish": "npm run build && vsce publish --no-dependencies"
   },
   "contributes": {
     "configuration": {
