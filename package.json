@@ -1,7 +1,7 @@
 {
-  "name": "ai-readability-vscode",
-  "displayName": "AI-Readability",
-  "description": "Grade your repo's AI-ingest cost — works with Claude Code, Copilot, and Cursor",
+  "name": "ai-readability",
+  "displayName": "AI Readability — Audit & Shrink Your Repo's AI Context",
+  "description": "Lighthouse for AI context: score your repo A-F, see what every AI read costs, fix waste with one click. Tracks Claude, Codex & Gemini spend too.",
   "version": "0.1.0",
   "publisher": "thesamratdas",
   "icon": "icon.png",
@@ -22,16 +22,14 @@
     "Other"
   ],
   "keywords": [
-    "ai",
-    "llm",
     "tokens",
-    "context",
-    "cost",
-    "claude",
-    "copilot",
+    "context-window",
+    "llm",
     "cursor",
-    "readability",
-    "aiignore"
+    "copilot",
+    "claude",
+    "aiignore",
+    "context-engineering"
   ],
   "galleryBanner": {
     "color": "#1e1e2e",
