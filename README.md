@@ -13,7 +13,7 @@ Works with **Claude Code**, **GitHub Copilot**, **Cursor**, and any other AI cod
 ## What you get
 
 ### Grade badge in the status bar
-The moment you open a workspace, a grade appears in the bottom-right status bar — `🪙 Grade B · 14.2K tok`. Click it to open the full report. Updates automatically on every file save.
+Click the status bar item (bottom-right) to scan the workspace — a grade appears there once the scan finishes, e.g. `🪙 Grade B · 14.2K tok`. Click it again any time to open the full report. Updates automatically on every file save after the first scan.
 
 ### Colored file decorations in the Explorer
 Every file in the Explorer gets a colored grade badge:
