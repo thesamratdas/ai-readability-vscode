@@ -176,6 +176,7 @@
     "ai-readability": "^0.4.0"
   },
   "devDependencies": {
+    "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.28.1"
   }
 }
