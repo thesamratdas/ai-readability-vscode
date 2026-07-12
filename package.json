@@ -106,6 +106,10 @@
       {
         "command": "aiReadability.distill",
         "title": "AI-Readability: Generate Context Summaries"
+      },
+      {
+        "command": "aiReadability.changeSessionScope",
+        "title": "AI-Readability: Change Session Data Scope (All Workspaces / Current Only)"
       }
     ],
     "menus": {

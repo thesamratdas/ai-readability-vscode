@@ -50,6 +50,36 @@ const MAX_SESSION_DAYS = 90;
 let _sessionCache = null;                       // { wsPath, allSessions, toolsDetected }
 let _sessionFilter = { days: 14, tool: 'all' }; // current UI selection
 
+// ── session data consent ────────────────────────────────────────────────────
+// parseAllSessions() reads ~/.claude, ~/.codex, ~/.gemini — session history
+// from EVERY workspace on the machine, not just the one currently open. This
+// gate must run before that first read, no matter which UI path triggers it.
+const SESSION_SCOPE_KEY = 'aiReadability.sessionScope';
+
+async function pickSessionScope(context, opts) {
+  const force = opts && opts.force;
+  const stored = context.globalState.get(SESSION_SCOPE_KEY);
+  if (stored && !force) return stored;
+
+  const pick = await vscode.window.showInformationMessage(
+    'AI-Readability: Session Intelligence reads local AI session history (Claude Code, ' +
+    'Codex CLI, Gemini CLI) from your home directory to estimate spend. This includes ' +
+    'sessions from ALL your workspaces, not just this one — it may cover other projects ' +
+    'or client work. Choose what to include:',
+    { modal: true },
+    'All sessions', 'Current workspace only',
+  );
+  if (pick === 'All sessions') {
+    await context.globalState.update(SESSION_SCOPE_KEY, 'all');
+    return 'all';
+  }
+  if (pick === 'Current workspace only') {
+    await context.globalState.update(SESSION_SCOPE_KEY, 'workspace');
+    return 'workspace';
+  }
+  return null; // dismissed/cancelled — don't persist, ask again next time
+}
+
 // ── settings ─────────────────────────────────────────────────────────────────
 
 function cfg() {
@@ -1501,7 +1531,7 @@ function activate(context) {
           if (!r) { vscode.window.showWarningMessage('AI-Readability: No folder open to scan.'); return; }
           await showReport(r, { fromTabSwitch: true });
         } else if (msg.tab === 'sessions') {
-          showSessionReport();
+          await showSessionReport();
         } else if (msg.tab === 'distill') {
           const r = root;
           if (!r) { vscode.window.showWarningMessage('AI-Readability: No folder open.'); return; }
@@ -1535,8 +1565,8 @@ function activate(context) {
       }
 
       // ── session messages ───────────────────────────────────────────────────
-      if (msg.command === 'refilter') { showSessionReport({ days: msg.days, tool: msg.tool }); return; }
-      if (msg.command === 'refresh')  { showSessionReport({ refresh: true }); return; }
+      if (msg.command === 'refilter') { await showSessionReport({ days: msg.days, tool: msg.tool }); return; }
+      if (msg.command === 'refresh')  { await showSessionReport({ refresh: true }); return; }
       if (msg.command === 'downloadFile') {
         const ext = msg.format === 'csv' ? 'csv' : 'json';
         const stamp = new Date().toISOString().slice(0, 10);
@@ -1639,7 +1669,7 @@ function activate(context) {
   });
 
   // ── session report ─────────────────────────────────────────────────────────
-  function showSessionReport(opts) {
+  async function showSessionReport(opts) {
     const o = opts || {};
     if (o.days) _sessionFilter.days = o.days;
     if (o.tool) _sessionFilter.tool = o.tool;
@@ -1649,8 +1679,12 @@ function activate(context) {
 
     // (Re)build the wide cache on first open, workspace switch, or explicit refresh.
     if (o.refresh || !_sessionCache || _sessionCache.wsPath !== wsPath) {
+      const scope = await pickSessionScope(context);
+      if (!scope) return; // consent dismissed — do not read session data
+
       const full = parseAllSessions(wsPath, MAX_SESSION_DAYS);
-      _sessionCache = { wsPath, allSessions: full.sessions, toolsDetected: full.toolsDetected };
+      const scoped = scope === 'workspace' ? full.sessions.filter(s => s.isCurrentWs) : full.sessions;
+      _sessionCache = { wsPath, allSessions: scoped, toolsDetected: full.toolsDetected, scope };
     }
 
     const { allSessions, toolsDetected } = _sessionCache;
@@ -1730,8 +1764,16 @@ function activate(context) {
     }
   });
 
-  const sessionCmd = vscode.commands.registerCommand('aiReadability.sessionReport', () => {
-    showSessionReport();
+  const sessionCmd = vscode.commands.registerCommand('aiReadability.sessionReport', async () => {
+    await showSessionReport();
+  });
+
+  const sessionScopeCmd = vscode.commands.registerCommand('aiReadability.changeSessionScope', async () => {
+    const scope = await pickSessionScope(context, { force: true });
+    if (!scope) return;
+    _sessionCache = null; // force re-parse under the new scope
+    if (_mainPanel && _activeTab === 'sessions') await showSessionReport({ refresh: true });
+    else vscode.window.showInformationMessage('AI-Readability: session data scope set to "' + (scope === 'all' ? 'All sessions' : 'Current workspace only') + '".');
   });
 
   const distillCmd = vscode.commands.registerCommand('aiReadability.distill', async (folderUri) => {
@@ -1761,7 +1803,7 @@ function activate(context) {
 
   context.subscriptions.push(
     statusBar, provider,
-    scanCmd, fixCmd, sessionCmd, distillCmd,
+    scanCmd, fixCmd, sessionCmd, distillCmd, sessionScopeCmd,
     vscode.window.registerFileDecorationProvider(provider),
     editorChange, fileSave, fileCreate, fileDelete, fileRename,
   );
