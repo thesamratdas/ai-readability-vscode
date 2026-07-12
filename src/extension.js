@@ -187,8 +187,8 @@ async function computeReport(root) {
 
 function updateStatusBar(statusBar) {
   if (!repoSummary) {
-    statusBar.text = '$(loading~spin) AI-Readability…';
-    statusBar.tooltip = 'Scanning workspace…';
+    statusBar.text = '🪙 AI Readability — click to scan';
+    statusBar.tooltip = 'Click to scan this workspace for AI-readability.';
     statusBar.color = undefined;
   } else {
     statusBar.text = '🪙 Grade ' + repoSummary.grade + ' · ' + fmtTokens(repoSummary.total) + ' tok';
@@ -1492,7 +1492,8 @@ function activate(context) {
 
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBar.command = 'aiReadability.scan';
-  statusBar.text = '$(loading~spin) AI-Readability…';
+  statusBar.text = '🪙 AI Readability — click to scan';
+  statusBar.tooltip = 'Click to scan this workspace for AI-readability.';
   statusBar.show();
 
   const provider = new GradeDecorationProvider();
@@ -1808,8 +1809,10 @@ function activate(context) {
     editorChange, fileSave, fileCreate, fileDelete, fileRename,
   );
 
-  // Initial background scan (async, does not block activation)
-  runScan(provider, statusBar);
+  // No scan runs at activation. computeReport()'s tokenization is CPU-bound —
+  // even wrapped in a promise it would still freeze the extension host as
+  // soon as it runs. The first scan happens on command/click (status bar,
+  // "AI-Readability: Scan Folder", or the explorer context menu).
 }
 
 function deactivate() {
