@@ -66,7 +66,7 @@ function parse(workspacePath, cutoff) {
       } else if (ptype === 'turn_context') {
         if (payload.cwd) cwd = payload.cwd;
         if (payload.model) model = payload.model;
-      } else if (payload.type === 'token_count' && payload.info) {
+      } else if (ptype === 'token_count' && payload.info) {
         const t = payload.info.total_token_usage || payload.info;
         cumulative = {
           input:     num(t.input_tokens),
