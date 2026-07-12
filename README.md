@@ -1,5 +1,7 @@
 # AI-Readability for VS Code
 
+![Scan a repo, read the report, fix it in one click](images/hero.gif)
+
 **Know exactly what your codebase costs to feed an AI — and fix it in one click.**
 
 Most repos silently waste 80–98% of their token budget on generated files, lock files, and minified output that AI tools can't reason about anyway. AI-Readability scans your workspace, grades every file, and shows you which ones to cut — offline, no API keys, under a second.
@@ -25,6 +27,9 @@ Every file in the Explorer gets a colored grade badge:
 | 🔴 **F** | 0–44 | Noise — generated, minified, or binary-encoded content |
 
 ### Full scan report (webview)
+
+![Scan Report tab: grade headline, context-fit accordion, top offenders](images/scan-report.png)
+
 Run **AI-Readability: Scan Folder** from the Command Palette or right-click any folder in the Explorer. The report shows:
 
 - **Grade headline** — overall repo score and token count
@@ -57,6 +62,8 @@ Run **AI-Readability: Scan Folder** from the Command Palette or right-click any 
 
 ## Context Summaries
 
+![Summaries tab: distill candidate list ranked by fan-in](images/distill.png)
+
 The files your AI re-reads most are the ones imported across your codebase. **Generate Context Summaries** ranks them (import-graph fan-in × size) and produces a compact **API skeleton** for each — doc comments, exports, signatures, and type/interface contracts, with implementation bodies elided.
 
 - Preview each skeleton inline (click to expand), see the token savings per file, then click **Generate** to write `.ai/summaries/<path>.md` + a `CONTEXT_MAP.md` index.
@@ -69,6 +76,8 @@ Settings: `aiReadability.distillMinFanIn` (default 2), `aiReadability.distillTop
 ---
 
 ## Session Intelligence (multi-tool)
+
+![Session Costs tab: KPI cards and daily spend chart](images/session-intelligence.png)
 
 Run **AI-Readability: Session Intelligence** to see what your local AI coding tools have cost you over the last 14 days — across tools, in one view:
 
