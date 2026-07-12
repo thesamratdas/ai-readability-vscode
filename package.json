@@ -37,13 +37,14 @@
     "color": "#1e1e2e",
     "theme": "dark"
   },
-  "main": "./src/extension.js",
+  "main": "./dist/extension.js",
   "activationEvents": [
     "onStartupFinished"
   ],
   "scripts": {
-    "package": "vsce package",
-    "publish": "vsce publish"
+    "build": "esbuild src/extension.js --bundle --external:vscode --format=cjs --platform=node --minify --outfile=dist/extension.js",
+    "package": "npm run build && vsce package",
+    "publish": "npm run build && vsce publish"
   },
   "contributes": {
     "configuration": {
@@ -171,5 +172,8 @@
   },
   "dependencies": {
     "ai-readability": "^0.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
   }
 }

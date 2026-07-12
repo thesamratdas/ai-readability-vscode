@@ -4,3 +4,4 @@ out/
 .vscode-test/
 .claude/
 _smoke.js
+dist/

@@ -6,6 +6,15 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { parseAllSessions, summarize, shortModelName, NO_LOCAL_USAGE_TOOLS } = require('./sessionParser');
 const { inputRate } = require('./sessions/cost');
+// ai-readability is ESM-only; esbuild resolves this require() at bundle time
+// (see build.js) and compiles the ESM lib into the CJS output. Unbundled
+// `node src/extension.js` will NOT run this file — dist/extension.js is the
+// only supported runtime entry point (see package.json "main").
+const {
+  scoreRepo, gradeOf, MODELS, reasonFor, computePatterns,
+  isTextFile, scoreText, makeCandidate, renderSummary,
+  writeAiignore, distillRepo, writeSummaries,
+} = require('ai-readability');
 
 // ── grade ThemeColors (IDs registered in package.json contributes.colors) ──────
 
@@ -40,13 +49,6 @@ let _lastDistillResult = null;  // cached distill result; reused by Generate to 
 const MAX_SESSION_DAYS = 90;
 let _sessionCache = null;                       // { wsPath, allSessions, toolsDetected }
 let _sessionFilter = { days: 14, tool: 'all' }; // current UI selection
-
-// ai-readability is ESM-only; dynamic import() bridges CJS → ESM.
-let _lib = null;
-async function getLib() {
-  if (!_lib) _lib = await import('ai-readability');
-  return _lib;
-}
 
 // ── settings ─────────────────────────────────────────────────────────────────
 
@@ -95,7 +97,6 @@ function escHtml(s) {
 async function computeReport(root) {
   // reasonFor, computePatterns, writeAiignore are the canonical implementations
   // exported from core.js — no local duplicates needed.
-  const { scoreRepo, gradeOf, MODELS, reasonFor, computePatterns } = await getLib();
   const result = scoreRepo(root, scanOptions());
   const { total, score, grade, files, skippedFiles = 0 } = result;
 
@@ -199,7 +200,6 @@ function scheduleScan(provider, statusBar) {
 
 // Recompute the repo summary from the cache only — no file I/O, no walk.
 async function recomputeSummaryFromCache() {
-  const { reasonFor } = await getLib();
   let total = 0, weighted = 0;
   const entries = [...fileCache.values()];
   for (const v of entries) { total += v.tokens; weighted += v.value * v.tokens; }
@@ -226,7 +226,6 @@ async function refreshSummaryOnSave(uri) {
   if (!fs.existsSync(summaryPath)) return; // only maintain summaries that exist
 
   try {
-    const { makeCandidate, renderSummary } = await getLib();
     if (typeof makeCandidate !== 'function') return; // older lib without single-file API
     const text = fs.readFileSync(uri.fsPath, 'utf8');
     const old = fs.readFileSync(summaryPath, 'utf8');
@@ -258,12 +257,10 @@ async function rescoreFile(provider, statusBar, uri) {
 
   // Only track files we'd include in a full scan.
   if (!fileCache.has(fsPath)) {
-    const { isTextFile } = await getLib();
     if (typeof isTextFile === 'function' && !isTextFile(path.basename(fsPath))) return;
   }
 
   try {
-    const { scoreText } = await getLib();
     const maxBytes = cfg().get('maxFileBytes', 2_000_000);
     const stat = fs.statSync(fsPath);
     if (stat.size > maxBytes) {
@@ -1482,7 +1479,6 @@ function activate(context) {
 
     if (!report.patterns.length) return 0;
 
-    const { writeAiignore } = await getLib();
     const dest = path.join(root, '.aiignore');
     return writeAiignore(dest, report.patterns);
   }
@@ -1566,7 +1562,6 @@ function activate(context) {
         const r = _distillRoot || root;
         if (!r) return;
         try {
-          const { distillRepo, writeSummaries } = await getLib();
           // Reuse the candidates already shown in the preview; only re-run if stale.
           const candidates =
             (_lastDistillResult && _distillRoot === r)
@@ -1691,7 +1686,6 @@ function activate(context) {
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Window, title: 'AI-Readability: distilling…' },
         async () => {
-          const { distillRepo } = await getLib();
           result = distillRepo(root, distillOptions());
         }
       );
