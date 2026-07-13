@@ -583,8 +583,8 @@ code {
   color: var(--ai-accent);
 }
 .token-bar-wrap {
-  display: flex; height: 18px; border-radius: 4px; overflow: hidden;
-  margin: 10px 0 8px;
+  display: flex; height: 18px; border-radius: 4px;
+  margin: 10px 0 8px; gap: 2px; background: var(--vscode-editor-background);
 }
 .token-seg {
   display: flex; align-items: center; justify-content: center;
@@ -593,6 +593,8 @@ code {
   overflow: hidden; white-space: nowrap; transition: width 0.4s ease;
   min-width: 0;
 }
+.token-seg:first-child { border-radius: 4px 0 0 4px; }
+.token-seg:last-child { border-radius: 0 4px 4px 0; }
 .token-seg.cr  { background: var(--ai-accent); }
 .token-seg.cc  { background: rgba(0,229,176,0.55); color: var(--vscode-editor-foreground); }
 .token-seg.inp { background: var(--vscode-charts-blue); }
@@ -609,10 +611,13 @@ code {
   border-left: 3px solid var(--ai-accent-border);
   border-radius: 0 4px 4px 0; font-size: 0.9em;
 }
-.no-sessions {
-  padding: 24px 20px; text-align: center;
-  opacity: 0.5; font-size: 0.92em;
+.empty-state {
+  padding: 48px 20px; text-align: center;
 }
+.empty-icon { font-size: 2em; margin-bottom: 10px; opacity: 0.8; }
+.empty-title { font-size: 1em; font-weight: 600; margin: 0 0 4px; }
+.empty-hint { opacity: 0.6; font-size: 0.88em; margin: 0 0 16px; }
+.empty-actions { display: flex; justify-content: center; gap: 8px; }
 
 /* ── Per-tool breakdown cards ── */
 .tool-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 8px; }
@@ -702,34 +707,40 @@ code {
 .delta-down { color: var(--vscode-charts-green); }
 .delta-flat { opacity: 0.6; }
 
-/* ── Daily activity chart ── */
+/* ── Daily activity chart ──
+   Flat fills, solid hairline gridlines (dashed gridlines read as a
+   projection/threshold, not a grid); value shows on hover AND keyboard
+   focus so it's not hover-only information. */
 .daily-chart-wrap { position: relative; }
 .daily-grid {
   position: absolute; inset: 0 0 24px 0; pointer-events: none;
-  display: flex; flex-direction: column; justify-content: space-between;
 }
 .daily-grid-line {
-  width: 100%; border-top: 1px dashed var(--vscode-panel-border); opacity: 0.45;
+  position: absolute; left: 0; right: 0;
+  border-top: 1px solid var(--vscode-panel-border); opacity: 0.35;
 }
 .daily-chart { display: flex; align-items: flex-end; gap: 2px; height: 180px; padding: 0; position: relative; }
 .daily-col {
   flex: 1 1 0; min-width: 0;
   display: flex; flex-direction: column; justify-content: flex-end;
   align-items: center; height: 100%; gap: 3px; position: relative;
+  border-radius: 4px;
 }
+.daily-col:focus-visible { outline: 1px solid var(--ai-accent); outline-offset: 2px; }
 .daily-val {
-  font-size: 0.6em; opacity: 0; color: var(--ai-accent); white-space: nowrap;
+  font-size: 0.68em; opacity: 0; color: var(--vscode-editor-foreground); white-space: nowrap;
   transition: opacity .15s; line-height: 1; pointer-events: none;
-  position: absolute; bottom: 100%; margin-bottom: 3px;
+  position: absolute; bottom: 100%; margin-bottom: 4px;
+  background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border);
+  padding: 2px 5px; border-radius: 4px; z-index: 1;
 }
-.daily-col:hover .daily-val { opacity: 1; }
+.daily-col:hover .daily-val, .daily-col:focus-visible .daily-val { opacity: 1; }
 .daily-bar {
   width: 100%; min-height: 2px; border-radius: 3px 3px 0 0;
-  background: linear-gradient(180deg, var(--ai-accent) 0%, rgba(0,229,176,0.55) 60%, rgba(0,229,176,0.18) 100%);
-  transition: height .5s cubic-bezier(.2,.7,.3,1), opacity .15s, box-shadow .15s;
-  box-shadow: 0 0 0 0 rgba(0,229,176,0);
+  background: var(--ai-accent);
+  transition: height .5s cubic-bezier(.2,.7,.3,1), opacity .15s;
 }
-.daily-col:hover .daily-bar { opacity: 0.85; box-shadow: 0 0 12px rgba(0,229,176,0.35); }
+.daily-col:hover .daily-bar, .daily-col:focus-visible .daily-bar { opacity: 0.8; }
 .daily-bar.empty { background: var(--vscode-editorWidget-background); }
 .daily-axis {
   display: flex; justify-content: space-between;
@@ -737,18 +748,39 @@ code {
   font-family: var(--vscode-editor-font-family);
 }
 
-/* ── Segmented breakdown bar (by model / by tool) ── */
-.seg-bar { display: flex; height: 14px; border-radius: 5px; overflow: hidden; margin: 8px 0 10px; }
+/* ── Segmented breakdown bar (by model / by tool) ──
+   Fixed categorical palette, validated for CVD-safety + contrast on both the
+   default dark and light chart surfaces (see dataviz skill palette.md).
+   Colors are assigned by a stable hash of each entity's name (see keyColor()
+   in JS), never by rank/sort position -- so filtering or re-sorting never
+   repaints a series that's still on screen. */
+:root {
+  --ai-cat-1: #3987e5; /* blue */
+  --ai-cat-2: #199e70; /* aqua */
+  --ai-cat-3: #c98500; /* yellow */
+  --ai-cat-4: #9085e9; /* violet */
+  --ai-cat-5: #d95926; /* orange */
+}
+body.vscode-light {
+  --ai-cat-1: #2a78d6;
+  --ai-cat-2: #1baf7a;
+  --ai-cat-3: #eda100;
+  --ai-cat-4: #4a3aa7;
+  --ai-cat-5: #eb6834;
+}
+.seg-bar { display: flex; height: 14px; border-radius: 5px; margin: 8px 0 10px; gap: 2px; background: var(--vscode-editor-background); }
 .seg-bar > span { transition: width .5s cubic-bezier(.2,.7,.3,1); min-width: 0; }
+.seg-bar > span:first-child { border-radius: 5px 0 0 5px; }
+.seg-bar > span:last-child { border-radius: 0 5px 5px 0; }
 .seg-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8em; }
 .seg-legend .item { display: inline-flex; align-items: center; gap: 6px; }
 .seg-legend .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.palette-0 { background: var(--ai-accent); }
-.palette-1 { background: var(--vscode-charts-blue); }
-.palette-2 { background: var(--vscode-charts-purple); }
-.palette-3 { background: var(--vscode-charts-orange); }
-.palette-4 { background: var(--vscode-charts-yellow); }
-.palette-5 { background: var(--vscode-charts-green); }
+.palette-0 { background: var(--ai-cat-1); }
+.palette-1 { background: var(--ai-cat-2); }
+.palette-2 { background: var(--ai-cat-3); }
+.palette-3 { background: var(--ai-cat-4); }
+.palette-4 { background: var(--ai-cat-5); }
+.palette-other { background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); }
 
 /* ── Top-project rows ── */
 .rank-row { display: flex; align-items: center; gap: 10px; margin: 7px 0; font-size: 0.9em; }
@@ -969,8 +1001,16 @@ function buildSessionHtml(view) {
     '</div>';
 
   if (!totals) {
+    const widen = days < 90
+      ? '<button class="tool-btn primary" id="widen-range" data-days="90">Show last 90 days</button>'
+      : '';
     return sessionShell(nonce, wsName, toolbarHtml + filterHtml +
-      '<p class="no-sessions">No AI coding sessions in this range.<br>Try a wider range, or start a session in Claude Code / Codex CLI.</p>' +
+      '<div class="empty-state">' +
+      '<div class="empty-icon">💸</div>' +
+      '<p class="empty-title">No AI coding sessions in this range</p>' +
+      '<p class="empty-hint">Try a wider range, or start a session in Claude Code, Codex CLI, or Gemini CLI.</p>' +
+      (widen ? '<div class="empty-actions">' + widen + '</div>' : '') +
+      '</div>' +
       detectedSection(toolsDetected), '[]', days, tool);
   }
 
@@ -1029,16 +1069,15 @@ function buildSessionHtml(view) {
   const cols = daily.map(d => {
     const h = Math.round(d[metric] / maxDay * 100);
     const valStr = d[metric] ? (metric === 'cost' ? fmtCost(d.cost) : fmtTokens(d.tokens)) : '';
-    const title = d.label + ' · ' + (metric === 'cost' ? fmtCost(d.cost) : fmtTokens(d.tokens) + ' tok') + ' · ' + d.count + ' sess';
-    return '<div class="daily-col" title="' + escHtml(title) + '">' +
+    const label = d.label + ' · ' + (metric === 'cost' ? fmtCost(d.cost) : fmtTokens(d.tokens) + ' tok') + ' · ' + d.count + ' sess';
+    return '<div class="daily-col" tabindex="0" role="img" aria-label="' + escHtml(label) + '">' +
       (valStr ? '<span class="daily-val">' + escHtml(valStr) + '</span>' : '') +
       '<div class="daily-bar' + (d[metric] ? '' : ' empty') + '" style="height:' + h + '%"></div>' +
       '</div>';
   }).join('');
-  // 3 horizontal grid lines at 25%, 50%, 75% from bottom
+  // 3 horizontal grid lines at 25%, 50%, 75% from the bottom (top: 75/50/25 from the top)
   const gridLines = '<div class="daily-grid">' +
-    '<div class="daily-grid-line"></div><div class="daily-grid-line"></div>' +
-    '<div class="daily-grid-line"></div><div class="daily-grid-line"></div>' +
+    [75, 50, 25].map(pct => '<div class="daily-grid-line" style="top:' + pct + '%"></div>').join('') +
     '</div>';
   const axis = '<div class="daily-axis">' +
     '<span>' + escHtml(daily[0]?.label || '') + '</span>' +
@@ -1159,13 +1198,36 @@ function kpi(lbl, val, sub) {
   return '<div class="kpi"><div class="kpi-lbl">' + lbl + '</div><div class="kpi-val">' + val + '</div>' +
     (sub ? '<div class="kpi-sub">' + sub + '</div>' : '') + '</div>';
 }
+const PALETTE_SLOTS = 5;
+
+// Stable string hash -> a fixed palette slot, so a given model/tool always
+// gets the same color regardless of its current rank (fixes "recolor on
+// filter": sorting or filtering must never repaint a series still on screen).
+function keyColorSlot(key) {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return h % PALETTE_SLOTS;
+}
+
 function segBreakdown(items, metric) {
-  const top = items.slice(0, 6);
+  const shown = items.slice(0, PALETTE_SLOTS);
+  const rest = items.slice(PALETTE_SLOTS);
   const total = items.reduce((a, x) => a + x[metric], 0) || 1;
-  const bar = top.map((x, i) => '<span class="palette-' + (i % 6) + '" style="width:' +
-    (x[metric] / total * 100).toFixed(1) + '%" title="' + escHtml(x.key) + ': ' + fmtCost(x.cost) + '"></span>').join('');
-  const legend = top.map((x, i) => '<span class="item"><span class="swatch palette-' + (i % 6) + '"></span>' +
-    escHtml(x.key) + ' — ' + fmtCost(x.cost) + '</span>').join('');
+
+  const entries = shown.map(x => ({ key: x.key, val: x[metric], cost: x.cost, cls: 'palette-' + keyColorSlot(x.key) }));
+  if (rest.length) {
+    entries.push({
+      key: 'Other (' + rest.length + ')',
+      val: rest.reduce((a, x) => a + x[metric], 0),
+      cost: rest.reduce((a, x) => a + x.cost, 0),
+      cls: 'palette-other',
+    });
+  }
+
+  const bar = entries.map(e => '<span class="' + e.cls + '" style="width:' +
+    (e.val / total * 100).toFixed(1) + '%" title="' + escHtml(e.key) + ': ' + fmtCost(e.cost) + '"></span>').join('');
+  const legend = entries.map(e => '<span class="item"><span class="swatch ' + e.cls + '"></span>' +
+    escHtml(e.key) + ' — ' + fmtCost(e.cost) + '</span>').join('');
   return '<div class="seg-bar">' + bar + '</div><div class="seg-legend">' + legend + '</div>';
 }
 function detectedSection(toolsDetected) {
@@ -1204,6 +1266,7 @@ function sessionShell(nonce, wsName, body, exportJson, days, tool) {
     'document.getElementById("refresh-btn").onclick=function(){send("refresh");};' +
     'var segD=document.getElementById("seg-days");if(segD)segD.addEventListener("click",function(e){var b=e.target.closest("button");if(b)send("refilter",{days:+b.dataset.days,tool:' + JSON.stringify(tool) + '});});' +
     'var segT=document.getElementById("seg-tool");if(segT)segT.addEventListener("click",function(e){var b=e.target.closest("button");if(b)send("refilter",{days:' + days + ',tool:b.dataset.tool});});' +
+    'var wr=document.getElementById("widen-range");if(wr)wr.onclick=function(){send("refilter",{days:+wr.dataset.days,tool:' + JSON.stringify(tool) + '});};' +
     'var DATA=' + exportJson + ';' +
     'function toCSV(){var h=["date","tool","project","model","turns","tokens","costUsd"];var lines=[h.join(",")];DATA.forEach(function(r){lines.push(h.map(function(k){var val=r[k]==null?"":(""+r[k]);return /[",\\n]/.test(val)?\'"\'+val.replace(/"/g,\'""\')+\'"\':val;}).join(","));});return lines.join("\\n");}' +
     'var d1=document.getElementById("dl-csv");if(d1)d1.onclick=function(){v.postMessage({command:"downloadFile",format:"csv",data:toCSV()});};' +
