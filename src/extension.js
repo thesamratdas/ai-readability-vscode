@@ -185,11 +185,16 @@ async function computeReport(root) {
 
 // ── status bar ─────────────────────────────────────────────────────────────────
 
+// Text color is intentionally left at VS Code's default (statusBarItem.foreground) --
+// never overridden with a custom per-grade color. The status bar's background is
+// theme-controlled and varies (VS Code's own default is blue), so any hardcoded
+// foreground color risks landing on a same-hue background (e.g. grade B's blue
+// text on the default blue status bar) and becoming unreadable. The grade letter
+// in the text itself is already the signal; color would only be decorative.
 function updateStatusBar(statusBar) {
   if (!repoSummary) {
     statusBar.text = '🪙 AI Readability — click to scan';
     statusBar.tooltip = 'Click to scan this workspace for AI-readability.';
-    statusBar.color = undefined;
   } else {
     statusBar.text = '🪙 Grade ' + repoSummary.grade + ' · ' + fmtTokens(repoSummary.total) + ' tok';
     const flaggedPart = repoSummary.flaggedCount > 0
@@ -198,7 +203,6 @@ function updateStatusBar(statusBar) {
     statusBar.tooltip = 'AI-Readability · Score ' + repoSummary.score + '/100' + flaggedPart +
       '\nClick to open the scan report.' +
       '\nRun “AI-Readability: Session Intelligence” to see your AI session costs across tools.';
-    statusBar.color = new vscode.ThemeColor('aiReadability.grade' + repoSummary.grade);
   }
 }
 
